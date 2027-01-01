@@ -124,15 +124,20 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
   const [email, setEmail] = useState<string | null | undefined>(undefined);
+  const [userId, setUserId] = useState<string | null | undefined>(undefined);
 
   // The one auth listener for the app: keeps the header and pages in step with the session.
   useEffect(() => {
     try {
       const auth = supabase.auth;
-      void auth.getSession().then(({ data }) => setEmail(data.session?.user.email ?? null));
+      void auth.getSession().then(({ data }) => {
+        setEmail(data.session?.user.email ?? null);
+        setUserId(data.session?.user.id ?? null);
+      });
       const { data } = auth.onAuthStateChange((event, session) => {
         if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
         setEmail(session?.user.email ?? null);
+        setUserId(session?.user.id ?? null);
         void router.invalidate();
         if (event !== "SIGNED_OUT") void queryClient.invalidateQueries();
       });
@@ -140,13 +145,14 @@ function RootComponent() {
     } catch {
       // Supabase env vars are absent in local standalone mode; continue signed out.
       setEmail(null);
+      setUserId(null);
       return undefined;
     }
   }, [router, queryClient]);
 
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthContext.Provider value={{ email }}>
+      <AuthContext.Provider value={{ email, userId }}>
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <Outlet />
       </AuthContext.Provider>

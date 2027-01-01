@@ -706,3 +706,10 @@ td.hs-name { max-width:240px; }
 .ae-ok{color:var(--ok)}.ae-warn{color:var(--warn)}
 .ae-dim{color:var(--dim);font-size:12.5px}
 @media (max-width:900px){.ae-body{grid-template-columns:1fr}}
+.ae-state{color:var(--dim);font-size:13px;margin-left:auto}
+.ae-state.failed{color:var(--bad)}.ae-state.saved{color:var(--ok)}.ae-state.unsaved{color:var(--warn)}
+.ae-msg.info{background:var(--soft)}
+.ae-group h4{margin:6px 0 2px;font-size:12.5px;color:var(--dim);font-weight:600}
+.ae-history{margin:4px 0 0;padding-left:18px;font-size:12px;color:var(--dim)}
+.ae-drawings li{align-items:flex-start;flex-direction:column;gap:0}
+.ae-link:disabled{opacity:.45;cursor:not-allowed}

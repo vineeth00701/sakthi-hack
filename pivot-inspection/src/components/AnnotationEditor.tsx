@@ -1,5 +1,10 @@
-// Annotation editor for the dataset. Local files only: the drawing, the dataset manifest, an optional
-// draft, and optional AI suggestions. Nothing is sent to a server. Rules live in src/lib/pivot/annotation-editor.ts.
+// Annotation editor for the dataset. Works on local files only: the manifest, a folder of drawings,
+// a saved draft, and optional AI suggestions. Nothing is sent to a server. The only server-side identity
+// is the signed-in account, used to record who verified a label. Rules: src/lib/pivot/annotation-editor.ts.
+//
+// Saving: "Save draft file" writes a JSON file you choose. Chrome and Edge confirm the write; other browsers
+// download the file and say so. Browser code cannot write into the repository. An autosave copy is also kept
+// in this browser's local storage so a reload does not lose work. It is not the saved draft.
 import {
   useEffect,
   useMemo,
@@ -9,6 +14,7 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react";
 
+import { useAuth } from "@/hooks/use-auth";
 import {
   ANNOTATION_CLASSES,
   UNITS,
@@ -22,11 +28,14 @@ import {
   acceptSuggestion,
   actionForKey,
   addLabel,
+  checkHashes,
+  datasetReadiness,
   deleteLabel,
   drawingProgress,
   exportVerified,
   fromDraft,
   moveLabel,
+  nextIncompleteDrawing,
   rejectSuggestion,
   resizeLabel,
   splitProgress,
@@ -47,6 +56,7 @@ type Drag =
   | { kind: "move"; id: string; last: [number, number] }
   | { kind: "resize"; id: string; corner: Corner }
   | { kind: "pan"; last: [number, number] };
+type Status = { kind: "info" | "saving" | "saved" | "failed" | "unsaved"; text: string };
 
 const CLASS_LABEL: Record<AnnotationClass, string> = {
   dimension_linear: "Linear dimension",
@@ -63,10 +73,10 @@ const CLASS_LABEL: Record<AnnotationClass, string> = {
   detail_callout: "Detail callout",
 };
 
-const sha256Hex = async (file: File) => {
-  const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-};
+const AUTOSAVE_PREFIX = "pivot-annotation-autosave:";
+
+const hex = (buf: ArrayBuffer) =>
+  Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
 
 const numberOrNull = (v: string): number | null => {
   if (v.trim() === "") return null;
@@ -74,50 +84,124 @@ const numberOrNull = (v: string): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-const download = (name: string, data: unknown) => {
-  const blob = new Blob([JSON.stringify(data, null, 2) + "\n"], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  URL.revokeObjectURL(url);
-};
+/** Writes a JSON file. Uses the File System Access API where available, so the write is confirmed. */
+async function saveJson(suggestedName: string, data: unknown): Promise<Status> {
+  const text = JSON.stringify(data, null, 2) + "\n";
+  const picker = (
+    window as unknown as { showSaveFilePicker?: (o: object) => Promise<FileSystemFileHandle> }
+  ).showSaveFilePicker;
+  try {
+    if (picker) {
+      const handle = await picker({
+        suggestedName,
+        types: [{ description: "JSON", accept: { "application/json": [".json"] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(text);
+      await writable.close();
+      return { kind: "saved", text: `Saved to ${handle.name}.` };
+    }
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = suggestedName;
+    a.click();
+    URL.revokeObjectURL(url);
+    return {
+      kind: "info",
+      text: `Download started for ${suggestedName}. This browser does not confirm the write; check your downloads folder.`,
+    };
+  } catch (e) {
+    if ((e as Error).name === "AbortError")
+      return { kind: "unsaved", text: "Save cancelled. Nothing was written." };
+    return { kind: "failed", text: `Save failed: ${(e as Error).message}` };
+  }
+}
 
 export function AnnotationEditor() {
+  const auth = useAuth();
+  const signedIn = Boolean(auth.userId);
+
   const [manifest, setManifest] = useState<ManifestImage[] | null>(null);
+  const [manifestSha, setManifestSha] = useState<string | null>(null);
   const [state, setState] = useState<EditorState>({});
+  const [savedSnapshot, setSavedSnapshot] = useState("{}");
+  const [folder, setFolder] = useState<Map<string, File>>(new Map());
   const [drawingId, setDrawingId] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [mode, setMode] = useState<Mode>("select");
   const [drawClass, setDrawClass] = useState<AnnotationClass>("dimension_linear");
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState<[number, number]>([0, 0]);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const [verifier, setVerifier] = useState("");
-  const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [spaceHeld, setSpaceHeld] = useState(false);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState<Status>({
+    kind: "info",
+    text: "Load the dataset manifest to begin.",
+  });
+  const [restorable, setRestorable] = useState<string | null>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
 
-  const say = (kind: "ok" | "error", text: string) => setMessage({ kind, text });
+  const size = useMemo(() => {
+    const image = manifest?.find((m) => m.file === drawingId);
+    return image ? { w: image.width, h: image.height } : null;
+  }, [manifest, drawingId]);
   const open = drawingId ? state[drawingId] : undefined;
   const labels = open?.labels ?? [];
   const selectedLabel = labels.find((l) => l.id === selected) ?? null;
   const report = useMemo(
-    () => (open ? validateAnnotations(open.labels, manifest ?? []) : null),
+    () => (open && manifest ? validateAnnotations(open.labels, manifest) : null),
     [open, manifest],
   );
-  const progress = useMemo(
-    () => (manifest ? drawingProgress(state, manifest) : []),
+  const progressById = useMemo(
+    () => new Map((manifest ? drawingProgress(state, manifest) : []).map((p) => [p.drawing_id, p])),
     [state, manifest],
   );
   const splits = useMemo(
     () => (manifest ? splitProgress(state, manifest) : null),
     [state, manifest],
   );
+  const readiness = useMemo(
+    () => (manifest ? datasetReadiness(state, manifest) : null),
+    [state, manifest],
+  );
+  const exportCheck = useMemo(
+    () => (manifest ? exportVerified(state, manifest) : null),
+    [state, manifest],
+  );
+  const dirty = JSON.stringify(state) !== savedSnapshot;
+
+  // Warn before the tab closes while there are unsaved changes.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  // Autosave to this browser (not the repository), debounced.
+  useEffect(() => {
+    if (!manifestSha || Object.keys(state).length === 0) return;
+    const t = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          AUTOSAVE_PREFIX + manifestSha,
+          JSON.stringify(toDraft(state, new Date().toISOString())),
+        );
+      } catch {
+        setStatus({
+          kind: "failed",
+          text: "Autosave failed: browser storage is full or disabled. Save the draft file.",
+        });
+      }
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [state, manifestSha]);
 
   useEffect(
     () => () => {
@@ -126,72 +210,77 @@ export function AnnotationEditor() {
     [imageUrl],
   );
 
-  const readJson = async (file: File) => JSON.parse(await file.text()) as unknown;
+  // The folder picker accepts a directory; set the attribute on the DOM node (React has no typed prop for it).
+  useEffect(() => {
+    folderRef.current?.setAttribute("webkitdirectory", "");
+  }, []);
 
   async function loadManifest(file: File) {
     try {
-      const json = (await readJson(file)) as { images?: ManifestImage[] };
-      if (!Array.isArray(json.images)) throw new Error("No images list in this file.");
+      const text = await file.text();
+      const json = JSON.parse(text) as { images?: ManifestImage[] };
+      if (!Array.isArray(json.images)) throw new Error("no images list in this file");
+      const sha = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
       setManifest(json.images);
-      say("ok", `Dataset manifest loaded: ${json.images.length} drawings.`);
+      setManifestSha(sha);
+      const stored = localStorage.getItem(AUTOSAVE_PREFIX + sha);
+      setRestorable(stored);
+      setStatus({
+        kind: "info",
+        text: `Dataset manifest loaded: ${json.images.length} drawings.${stored ? " An autosaved draft exists for this manifest." : ""}`,
+      });
     } catch (e) {
-      say("error", `Could not read the manifest: ${(e as Error).message}`);
+      setStatus({ kind: "failed", text: `Could not read the manifest: ${(e as Error).message}` });
     }
   }
 
-  async function openDrawingFile(file: File) {
-    if (!manifest) return say("error", "Load the dataset manifest first.");
+  function restoreAutosave() {
+    if (!restorable || !manifest) return;
     try {
-      const sha = await sha256Hex(file);
-      const image = manifest.find((m) => m.file === file.name && m.sha256 === sha);
-      if (!image) {
-        const byHash = manifest.find((m) => m.sha256 === sha);
-        return say(
-          "error",
-          byHash
-            ? `This file matches "${byHash.file}" in the manifest, but has a different name. Rename the file to match.`
-            : `This file is not in the dataset manifest (SHA-256 does not match). It was not opened.`,
-        );
-      }
-      const bitmap = await createImageBitmap(file);
-      if (bitmap.width !== image.width || bitmap.height !== image.height) {
-        bitmap.close();
-        return say(
-          "error",
-          `Size ${bitmap.width}×${bitmap.height} does not match the manifest (${image.width}×${image.height}).`,
-        );
-      }
-      bitmap.close();
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      setImageUrl(URL.createObjectURL(file));
-      setSize({ w: image.width, h: image.height });
-      setState((s) => startDrawing(s, image));
-      setDrawingId(image.file);
-      setSelected(null);
-      setZoom(1);
-      setPan([0, 0]);
-      say("ok", `Opened ${image.file}.`);
+      const r = fromDraft(JSON.parse(restorable), manifest);
+      if (!r.ok) return setStatus({ kind: "failed", text: `Autosave not restored: ${r.reason}` });
+      setState(r.state);
+      setSavedSnapshot("{}");
+      setRestorable(null);
+      const names = Object.values(r.state).map(
+        (d) => `${d.drawing_id} (${d.labels.length} labels)`,
+      );
+      setStatus({
+        kind: "unsaved",
+        text: `Autosave restored: ${names.join(", ")}. Choose the drawings folder and open a drawing to see its labels. It is not yet saved to a file.`,
+      });
     } catch (e) {
-      say("error", `Could not open the drawing: ${(e as Error).message}`);
+      setStatus({ kind: "failed", text: `Autosave could not be read: ${(e as Error).message}` });
     }
   }
 
   async function loadDraft(file: File) {
-    if (!manifest) return say("error", "Load the dataset manifest first.");
+    if (!manifest) return setStatus({ kind: "failed", text: "Load the dataset manifest first." });
+    if (
+      dirty &&
+      !window.confirm("Loading a draft replaces the unsaved changes on screen. Continue?")
+    )
+      return;
     try {
-      const r = fromDraft(await readJson(file), manifest);
-      if (!r.ok) return say("error", r.reason);
+      const r = fromDraft(JSON.parse(await file.text()), manifest);
+      if (!r.ok) return setStatus({ kind: "failed", text: `Draft not loaded: ${r.reason}` });
       setState(r.state);
-      say("ok", `Draft loaded: ${Object.keys(r.state).length} drawings.`);
+      setSavedSnapshot(JSON.stringify(r.state));
+      setDrawingId(null);
+      setImageUrl(null);
+      setStatus({
+        kind: "saved",
+        text: `Draft loaded: ${Object.keys(r.state).length} drawings. Open a drawing from the list to continue.`,
+      });
     } catch (e) {
-      say("error", `Could not read the draft: ${(e as Error).message}`);
+      setStatus({ kind: "failed", text: `Draft not loaded: ${(e as Error).message}` });
     }
   }
 
   async function loadSuggestions(file: File) {
-    if (!manifest) return say("error", "Load the dataset manifest first.");
+    if (!manifest) return setStatus({ kind: "failed", text: "Load the dataset manifest first." });
     try {
-      const raw = (await readJson(file)) as {
+      const raw = JSON.parse(await file.text()) as {
         drawing_id: string;
         class: string;
         text: string;
@@ -203,14 +292,13 @@ export function AnnotationEditor() {
         let next = s;
         for (const p of raw) {
           const image = manifest.find((m) => m.file === p.drawing_id);
-          if (!image) continue;
+          const cls = ANNOTATION_CLASSES.find((c) => c === p.class);
+          if (!image || !cls) continue;
           next = startDrawing(next, image);
           const d = next[p.drawing_id];
           if (!d) continue;
-          const cls = ANNOTATION_CLASSES.find((c) => c === p.class);
-          if (!cls) continue;
           const sug: Suggestion = {
-            id: `s-${p.drawing_id}-${d.suggestions.length + d.labels.length}-${added}`,
+            id: `s-${crypto.randomUUID()}`,
             drawing_id: p.drawing_id,
             class: cls,
             text: p.text,
@@ -223,22 +311,94 @@ export function AnnotationEditor() {
         }
         return next;
       });
-      say(
-        "ok",
-        `${added} AI suggestions added. They are not labels until you accept and verify them.`,
-      );
+      setStatus({
+        kind: "info",
+        text: `${added} AI suggestions added. They are not labels until you accept and verify them.`,
+      });
     } catch (e) {
-      say("error", `Could not read the suggestions: ${(e as Error).message}`);
+      setStatus({
+        kind: "failed",
+        text: `Could not read the suggestions: ${(e as Error).message}`,
+      });
     }
+  }
+
+  function onFolderPicked(files: FileList | null) {
+    const map = new Map<string, File>();
+    for (const f of Array.from(files ?? []))
+      if (/\.(png|jpe?g|tiff?)$/i.test(f.name)) map.set(f.name, f);
+    setFolder(map);
+    setStatus({ kind: "info", text: `${map.size} drawing files found in the folder.` });
+  }
+
+  /** Opens one drawing from the folder. Its SHA-256 and size are checked against the manifest first. */
+  async function openDrawing(name: string) {
+    if (!manifest) return setStatus({ kind: "failed", text: "Load the dataset manifest first." });
+    if (
+      dirty &&
+      !window.confirm(
+        "Open another drawing? Unsaved changes to the current drawing stay in this session only until you save the draft file.",
+      )
+    )
+      return;
+    const image = manifest.find((m) => m.file === name);
+    const file = folder.get(name);
+    if (!image) return setStatus({ kind: "failed", text: `"${name}" is not in the manifest.` });
+    if (!file)
+      return setStatus({
+        kind: "failed",
+        text: `"${name}" is not in the chosen folder. Choose the folder that holds it.`,
+      });
+    try {
+      if (hex(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())) !== image.sha256)
+        return setStatus({
+          kind: "failed",
+          text: `"${name}" does not match its SHA-256 in the manifest. It was not opened.`,
+        });
+      const bitmap = await createImageBitmap(file);
+      const { width, height } = bitmap;
+      bitmap.close();
+      if (width !== image.width || height !== image.height)
+        return setStatus({
+          kind: "failed",
+          text: `"${name}" is ${width}×${height}; the manifest says ${image.width}×${image.height}. It was not opened.`,
+        });
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      setImageUrl(URL.createObjectURL(file));
+      setState((s) => startDrawing(s, image));
+      setDrawingId(name);
+      setSelected(null);
+      setZoom(1);
+      setPan([0, 0]);
+      setStatus({ kind: dirty ? "unsaved" : "info", text: `Opened ${name}.` });
+    } catch (e) {
+      setStatus({ kind: "failed", text: `Could not open ${name}: ${(e as Error).message}` });
+    }
+  }
+
+  async function openNextIncomplete() {
+    if (!manifest) return;
+    const next = nextIncompleteDrawing(state, manifest, drawingId);
+    if (!next)
+      return setStatus({
+        kind: "info",
+        text: "No unfinished drawing is left outside the locked test split.",
+      });
+    if (!folder.has(next))
+      return setStatus({
+        kind: "failed",
+        text: `The next unfinished drawing is "${next}", which is not in the chosen folder.`,
+      });
+    await openDrawing(next);
   }
 
   const apply = (r: ReturnType<typeof addLabel>) => {
     if (r.ok) setState(r.state);
-    else say("error", r.reason);
+    else setStatus({ kind: "failed", text: r.reason });
     return r;
   };
 
-  // Pointer positions in image pixels, from the displayed image rectangle (already includes zoom and pan).
+  /** Pointer position in image pixels, from the displayed image rectangle (includes zoom and pan). */
   const toImage = (clientX: number, clientY: number): [number, number] => {
     const rect = imgRef.current?.getBoundingClientRect();
     if (!rect || !size) return [0, 0];
@@ -254,12 +414,10 @@ export function AnnotationEditor() {
       setDrag({ kind: "pan", last: [e.clientX, e.clientY] });
       return;
     }
-    const [x, y] = toImage(e.clientX, e.clientY);
     if (mode === "draw") {
+      const [x, y] = toImage(e.clientX, e.clientY);
       setDrag({ kind: "draw", start: [x, y], now: [x, y] });
-    } else {
-      setSelected(null);
-    }
+    } else setSelected(null);
   }
 
   function onBoxPointerDown(e: ReactPointerEvent, id: string) {
@@ -317,17 +475,14 @@ export function AnnotationEditor() {
         setState(r.state);
         setSelected(id);
         setMode("select");
-      } else {
-        say("error", "That box is too small. Drag a larger box.");
-      }
+      } else setStatus({ kind: "failed", text: "That box is too small. Drag a larger box." });
     }
     setDrag(null);
   }
 
   function onWheel(e: ReactWheelEvent) {
     if (!drawingId) return;
-    const next = Math.min(8, Math.max(0.25, zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
-    setZoom(next);
+    setZoom((z) => Math.min(8, Math.max(0.25, z * (e.deltaY < 0 ? 1.1 : 0.9))));
   }
 
   function setLabelField(patch: Parameters<typeof updateLabel>[3]) {
@@ -336,13 +491,26 @@ export function AnnotationEditor() {
     if (r.ok) setState(r.state);
   }
 
+  /** Verification uses the signed-in account. A typed name is never accepted. */
   function doVerify() {
     if (!drawingId || !selected || !manifest) return;
-    const r = verifyLabel(state, drawingId, selected, verifier, new Date().toISOString(), manifest);
+    const r = verifyLabel(
+      state,
+      drawingId,
+      selected,
+      { name: auth.email ?? "", userId: auth.userId ?? null },
+      new Date().toISOString(),
+      manifest,
+    );
     if (r.ok) {
       setState(r.state);
-      say("ok", "Label verified.");
-    } else say("error", r.reason);
+      setStatus({ kind: "unsaved", text: "Label verified. Save the draft file to keep it." });
+    } else setStatus({ kind: "failed", text: r.reason });
+  }
+
+  function doUnverify() {
+    if (!drawingId || !selected) return;
+    apply(unverifyLabel(state, drawingId, selected));
   }
 
   function doDelete() {
@@ -362,15 +530,29 @@ export function AnnotationEditor() {
     if (r.ok) setState(r.state);
   }
 
-  function nextUnverified() {
-    const order = progress.filter((p) => p.unverified > 0).map((p) => p.drawing_id);
-    if (order.length === 0) return say("ok", "No drawing has unverified labels.");
-    const i = drawingId ? order.indexOf(drawingId) : -1;
-    const next = order[(i + 1) % order.length];
-    if (next) {
-      const image = manifest?.find((m) => m.file === next);
-      if (image) say("ok", `Next unverified drawing: ${image.file}. Open it from the file picker.`);
-    }
+  async function saveDraft() {
+    if (Object.keys(state).length === 0)
+      return setStatus({ kind: "info", text: "Nothing to save yet." });
+    setStatus({ kind: "saving", text: "Saving draft file…" });
+    const result = await saveJson(
+      "annotation-draft.json",
+      toDraft(state, new Date().toISOString()),
+    );
+    if (result.kind === "saved" || result.kind === "info") setSavedSnapshot(JSON.stringify(state));
+    setStatus(result);
+  }
+
+  async function exportLabels() {
+    if (!manifest) return;
+    const r = exportVerified(state, manifest);
+    if (!r.ok) return setStatus({ kind: "failed", text: `Export refused: ${r.reasons.join(" ")}` });
+    setStatus({ kind: "saving", text: `Writing ${r.annotations.length} verified labels…` });
+    const result = await saveJson("verified-labels.json", r.annotations);
+    setStatus(
+      result.kind === "saved" || result.kind === "info"
+        ? { ...result, text: `${result.text} Put the file at ml/labels/annotations.json.` }
+        : result,
+    );
   }
 
   // Keyboard shortcuts. Ignored while typing in a form field.
@@ -378,21 +560,22 @@ export function AnnotationEditor() {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       if (target.closest("input, select, textarea")) return;
-      if (e.code === "Space") setSpaceHeld(e.type === "keydown");
+      if (e.code === "Space") {
+        setSpaceHeld(e.type === "keydown");
+        return;
+      }
       if (e.type !== "keydown") return;
       const action = actionForKey(e.key, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
       if (!action) return;
       e.preventDefault();
-      if (action === "save" && drawingId)
-        download("annotation-draft.json", toDraft(state, new Date().toISOString()));
+      if (action === "save") void saveDraft();
       else if (action === "draw") setMode("draw");
       else if (action === "select") setMode("select");
       else if (action === "escape") setSelected(null);
       else if (action === "delete") doDelete();
       else if (action === "verify") doVerify();
-      else if (action === "unverify" && drawingId && selected)
-        apply(unverifyLabel(state, drawingId, selected));
-      else if (action === "next_unverified") nextUnverified();
+      else if (action === "unverify") doUnverify();
+      else if (action === "next_unverified") void openNextIncomplete();
       else if (action.startsWith("nudge")) nudge(action, e.shiftKey ? 10 : 1);
     };
     const keyup = (e: KeyboardEvent) => {
@@ -406,18 +589,12 @@ export function AnnotationEditor() {
     };
   });
 
-  const exportLabels = () => {
-    if (!manifest) return;
-    const r = exportVerified(state, manifest);
-    if (!r.ok) return say("error", `Export refused: ${r.reasons.join(" ")}`);
-    download("verified-labels.json", r.annotations);
-    say(
-      "ok",
-      `Exported ${r.annotations.length} verified labels. Put the file at ml/labels/annotations.json to evaluate.`,
-    );
+  const hashProblems = manifest ? checkHashes(state, manifest) : [];
+  const groups = {
+    verified: labels.filter((l) => l.verified),
+    reviewed: labels.filter((l) => !l.verified && l.origin !== "ai_accepted"),
+    unreviewed: labels.filter((l) => !l.verified && l.origin === "ai_accepted"),
   };
-
-  const statusFor = (l: Annotation) => (l.verified ? "verified" : "unverified");
 
   return (
     <div className="ae">
@@ -432,16 +609,17 @@ export function AnnotationEditor() {
           />
         </label>
         <label className="btn sm">
-          Open drawing
+          Drawings folder
           <input
+            ref={folderRef}
             hidden
             type="file"
-            accept="image/png,image/jpeg,image/tiff"
-            onChange={(e) => e.target.files?.[0] && openDrawingFile(e.target.files[0])}
+            multiple
+            onChange={(e) => onFolderPicked(e.target.files)}
           />
         </label>
         <label className="btn sm">
-          Load draft
+          Load draft file
           <input
             hidden
             type="file"
@@ -460,21 +638,33 @@ export function AnnotationEditor() {
         </label>
         <button
           className="btn sm"
-          disabled={!drawingId}
-          onClick={() =>
-            download("annotation-draft.json", toDraft(state, new Date().toISOString()))
-          }
+          disabled={!manifest || Object.keys(state).length === 0}
+          onClick={() => void saveDraft()}
         >
-          Save draft
+          Save draft file
         </button>
-        <button className="btn sm go" disabled={!manifest} onClick={exportLabels}>
+        <button
+          className="btn sm go"
+          disabled={!exportCheck?.ok}
+          onClick={() => void exportLabels()}
+        >
           Export verified labels
         </button>
+        <span className={`ae-state ${status.kind}`} role="status">
+          {dirty && status.kind !== "saving" ? "● Unsaved changes. " : ""}
+          {status.text}
+        </span>
       </div>
 
-      {message && (
-        <div className={`ae-msg ${message.kind}`} role="status">
-          {message.text}
+      {restorable && (
+        <div className="ae-msg info" role="status">
+          An autosaved draft exists in this browser for this manifest.{" "}
+          <button className="btn sm" onClick={restoreAutosave}>
+            Restore autosave
+          </button>{" "}
+          <button className="btn sm" onClick={() => setRestorable(null)}>
+            Ignore
+          </button>
         </div>
       )}
 
@@ -535,7 +725,6 @@ export function AnnotationEditor() {
           </div>
 
           <div
-            ref={stageRef}
             className={`ae-stage${spaceHeld || mode === "pan" ? " grab" : ""}`}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
@@ -545,8 +734,8 @@ export function AnnotationEditor() {
           >
             {!imageUrl || !size ? (
               <p className="ae-empty">
-                Load the dataset manifest, then open one of its drawings. Files stay on this
-                computer.
+                Load the manifest, choose the drawings folder, then open a drawing from the list.
+                Files stay on this computer.
               </p>
             ) : (
               <div
@@ -586,7 +775,7 @@ export function AnnotationEditor() {
                     {labels.map((l) => (
                       <g
                         key={l.id}
-                        className={`ae-box ${statusFor(l)}${l.id === selected ? " sel" : ""}`}
+                        className={`ae-box ${l.verified ? "verified" : "unverified"}${l.id === selected ? " sel" : ""}`}
                       >
                         <rect
                           x={l.bbox[0]}
@@ -631,11 +820,53 @@ export function AnnotationEditor() {
           </div>
           <p className="ae-hint">
             Wheel: zoom · Space or middle button: pan · Arrows: nudge selected box (Shift: 10 px) ·
-            Delete: remove · V: verify · U: unverify · N: next unverified · Ctrl+S: save draft
+            Delete: remove · V: verify · U: unverify · N: next unfinished drawing · Ctrl+S: save
+            draft file
           </p>
         </div>
 
         <aside className="ae-side">
+          <section>
+            <h3>Drawings</h3>
+            {!manifest ? (
+              <p className="ae-dim">Load the manifest to list drawings.</p>
+            ) : folder.size === 0 ? (
+              <p className="ae-dim">Choose the drawings folder to open files.</p>
+            ) : (
+              <ul className="ae-list ae-drawings">
+                {manifest.map((m) => {
+                  const p = progressById.get(m.file);
+                  const status =
+                    p?.status === "complete"
+                      ? "complete"
+                      : p?.status === "in_progress"
+                        ? "in progress"
+                        : "not started";
+                  return (
+                    <li key={m.file} className={m.file === drawingId ? "on" : ""}>
+                      <button
+                        className="ae-link"
+                        disabled={!folder.has(m.file)}
+                        onClick={() => void openDrawing(m.file)}
+                      >
+                        {m.file}
+                      </button>
+                      <span className="ae-dim">
+                        {m.split}
+                        {m.split === "test" ? " (locked for tuning)" : ""} · {status}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {manifest && folder.size > 0 && (
+              <button className="btn sm" onClick={() => void openNextIncomplete()}>
+                Next unfinished drawing (N)
+              </button>
+            )}
+          </section>
+
           <section>
             <h3>Progress</h3>
             {splits ? (
@@ -646,6 +877,7 @@ export function AnnotationEditor() {
                     <th>Drawings</th>
                     <th>Complete</th>
                     <th>In progress</th>
+                    <th>Not started</th>
                     <th>Verified labels</th>
                   </tr>
                 </thead>
@@ -656,6 +888,7 @@ export function AnnotationEditor() {
                       <td>{splits[s].drawings}</td>
                       <td>{splits[s].complete}</td>
                       <td>{splits[s].in_progress}</td>
+                      <td>{splits[s].not_started}</td>
                       <td>{splits[s].verified_labels}</td>
                     </tr>
                   ))}
@@ -664,23 +897,40 @@ export function AnnotationEditor() {
             ) : (
               <p className="ae-dim">Load the manifest to see progress.</p>
             )}
-            {open && (
-              <p className="ae-dim">
-                This drawing: {labels.filter((l) => l.verified).length} verified,{" "}
-                {labels.filter((l) => !l.verified).length} unverified, {open.suggestions.length} AI
-                suggestions pending.
-              </p>
+            {readiness && (
+              <ul className="ae-issues">
+                <li>
+                  {readiness.missing.length} train and validation drawings have no verified label
+                  yet.
+                </li>
+                {readiness.invalid.length > 0 && (
+                  <li className="ae-err">
+                    {readiness.invalid.length} labels have validation errors.
+                  </li>
+                )}
+                {readiness.duplicates.length > 0 && (
+                  <li className="ae-warnmsg">
+                    {readiness.duplicates.length} labels look like duplicates.
+                  </li>
+                )}
+                {hashProblems.length > 0 && (
+                  <li className="ae-err">
+                    {hashProblems.length} drawings fail the manifest check.
+                  </li>
+                )}
+              </ul>
             )}
           </section>
 
           <section>
-            <h3>Verifier</h3>
-            <input
-              className="ae-input"
-              placeholder="Your name (recorded with each verification)"
-              value={verifier}
-              onChange={(e) => setVerifier(e.target.value)}
-            />
+            <h3>Verification</h3>
+            {signedIn ? (
+              <p className="ae-dim">
+                Signed in as {auth.email}. Each verification records this account and the time.
+              </p>
+            ) : (
+              <p className="ae-warnmsg">Sign in to verify labels. A typed name is not accepted.</p>
+            )}
           </section>
 
           {open && open.suggestions.length > 0 && (
@@ -717,18 +967,24 @@ export function AnnotationEditor() {
 
           <section>
             <h3>Labels {open ? `(${labels.length})` : ""}</h3>
-            <ul className="ae-list">
-              {labels.map((l) => (
-                <li key={l.id} className={l.id === selected ? "on" : ""}>
-                  <button className="ae-link" onClick={() => setSelected(l.id)}>
-                    {CLASS_LABEL[l.class]} · {l.text || <em>no text</em>} ·{" "}
-                    <span className={l.verified ? "ae-ok" : "ae-warn"}>
-                      {l.verified ? "verified" : "unverified"}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <LabelGroup
+              title="Verified ground truth"
+              items={groups.verified}
+              selected={selected}
+              onPick={setSelected}
+            />
+            <LabelGroup
+              title="Human-reviewed, not verified"
+              items={groups.reviewed}
+              selected={selected}
+              onPick={setSelected}
+            />
+            <LabelGroup
+              title="AI-accepted, not reviewed"
+              items={groups.unreviewed}
+              selected={selected}
+              onPick={setSelected}
+            />
             {report && (report.errors.length > 0 || report.warnings.length > 0) && (
               <ul className="ae-issues">
                 {report.errors.map((e, i) => (
@@ -828,16 +1084,11 @@ export function AnnotationEditor() {
               </label>
               <div className="ae-actions">
                 {selectedLabel.verified ? (
-                  <button
-                    className="btn sm"
-                    onClick={() =>
-                      drawingId && apply(unverifyLabel(state, drawingId, selectedLabel.id))
-                    }
-                  >
+                  <button className="btn sm" onClick={doUnverify}>
                     Unverify
                   </button>
                 ) : (
-                  <button className="btn sm go" onClick={doVerify}>
+                  <button className="btn sm go" disabled={!signedIn} onClick={doVerify}>
                     Verify
                   </button>
                 )}
@@ -847,13 +1098,59 @@ export function AnnotationEditor() {
               </div>
               {selectedLabel.verified && (
                 <p className="ae-dim">
-                  Verified by {selectedLabel.verified_by} at {selectedLabel.verified_at}
+                  Verified by {selectedLabel.verified_by} at {selectedLabel.verified_at}.
                 </p>
+              )}
+              {(selectedLabel.history?.length ?? 0) > 0 && (
+                <details>
+                  <summary className="ae-dim">
+                    Verification history ({selectedLabel.history?.length})
+                  </summary>
+                  <ol className="ae-history">
+                    {selectedLabel.history?.map((h, i) => (
+                      <li key={i}>
+                        {h.at} · {h.action}
+                        {h.by ? ` · ${h.by}` : ""}
+                        {h.reason ? ` · ${h.reason}` : ""}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
               )}
             </section>
           )}
         </aside>
       </div>
+    </div>
+  );
+}
+
+function LabelGroup({
+  title,
+  items,
+  selected,
+  onPick,
+}: {
+  title: string;
+  items: Annotation[];
+  selected: string | null;
+  onPick: (id: string) => void;
+}) {
+  if (items.length === 0) return null;
+  return (
+    <div className="ae-group">
+      <h4>
+        {title} ({items.length})
+      </h4>
+      <ul className="ae-list">
+        {items.map((l) => (
+          <li key={l.id} className={l.id === selected ? "on" : ""}>
+            <button className="ae-link" onClick={() => onPick(l.id)}>
+              {CLASS_LABEL[l.class]} · {l.text || <em>no text</em>}
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

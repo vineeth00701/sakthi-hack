@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import { validateAnnotations, type ManifestImage } from "@/lib/pivot/annotations";
 import {
   acceptSuggestion,
+  checkHashes,
+  datasetReadiness,
+  nextIncompleteDrawing,
   actionForKey,
   addLabel,
   clampBox,
@@ -80,7 +83,7 @@ describe("integrity rules", () => {
 
   it("clears verification when a label is edited", () => {
     const { state, id } = withLabel();
-    const v = verifyLabel(state, "train1.png", id, "Lathika", "2027-01-02T00:00:00Z", manifest);
+    const v = verifyLabel(state, "train1.png", id, { name: "Lathika", userId: "user-1" }, "2027-01-02T00:00:00Z", manifest);
     if (!v.ok) throw new Error(v.reason);
     expect(v.state["train1.png"]?.labels[0]?.verified).toBe(true);
     const edited = updateLabel(v.state, "train1.png", id, { text: "26.0" });
@@ -92,7 +95,7 @@ describe("integrity rules", () => {
 
   it("requires a verifier name", () => {
     const { state, id } = withLabel();
-    const r = verifyLabel(state, "train1.png", id, "   ", "2027-01-02T00:00:00Z", manifest);
+    const r = verifyLabel(state, "train1.png", id, { name: "   ", userId: "user-1" }, "2027-01-02T00:00:00Z", manifest);
     expect(r.ok).toBe(false);
   });
 
@@ -104,7 +107,7 @@ describe("integrity rules", () => {
       broken.state,
       "train1.png",
       id,
-      "Lathika",
+      { name: "Lathika", userId: "user-1" },
       "2027-01-02T00:00:00Z",
       manifest,
     );
@@ -159,7 +162,7 @@ describe("integrity rules", () => {
 describe("progress", () => {
   it("marks a drawing complete only with verified labels and nothing pending", () => {
     const { state, id } = withLabel();
-    const v = verifyLabel(state, "train1.png", id, "Lathika", "2027-01-02T00:00:00Z", manifest);
+    const v = verifyLabel(state, "train1.png", id, { name: "Lathika", userId: "user-1" }, "2027-01-02T00:00:00Z", manifest);
     if (!v.ok) throw new Error(v.reason);
     const p = drawingProgress(v.state, manifest);
     expect(p[0]?.status).toBe("complete");
@@ -169,7 +172,7 @@ describe("progress", () => {
 
   it("does not mark a drawing complete while a suggestion is pending", () => {
     const { state, id } = withLabel();
-    const v = verifyLabel(state, "train1.png", id, "Lathika", "2027-01-02T00:00:00Z", manifest);
+    const v = verifyLabel(state, "train1.png", id, { name: "Lathika", userId: "user-1" }, "2027-01-02T00:00:00Z", manifest);
     if (!v.ok) throw new Error(v.reason);
     const s: Suggestion = {
       id: "s",
@@ -191,7 +194,7 @@ describe("progress", () => {
 describe("export and draft files", () => {
   it("exports verified labels only", () => {
     const { state, id } = withLabel();
-    const v = verifyLabel(state, "train1.png", id, "Lathika", "2027-01-02T00:00:00Z", manifest);
+    const v = verifyLabel(state, "train1.png", id, { name: "Lathika", userId: "user-1" }, "2027-01-02T00:00:00Z", manifest);
     if (!v.ok) throw new Error(v.reason);
     const unverified = addLabel(
       v.state,
@@ -250,7 +253,7 @@ describe("export and draft files", () => {
 
   it("exported labels pass the same validator the evaluation uses", () => {
     const { state, id } = withLabel();
-    const v = verifyLabel(state, "train1.png", id, "Lathika", "2027-01-02T00:00:00Z", manifest);
+    const v = verifyLabel(state, "train1.png", id, { name: "Lathika", userId: "user-1" }, "2027-01-02T00:00:00Z", manifest);
     if (!v.ok) throw new Error(v.reason);
     const e = exportVerified(v.state, manifest);
     if (!e.ok) throw new Error("export refused");
@@ -267,5 +270,80 @@ describe("keyboard shortcuts", () => {
     expect(actionForKey("s", { ctrl: true })).toBe("save");
     expect(actionForKey("q")).toBeNull();
     expect(actionForKey("v", { ctrl: true })).toBeNull();
+  });
+});
+
+describe("phase 1 and 2 rules", () => {
+  const signed = { name: "Lathika", userId: "user-1" };
+
+  it("refuses verification without an authenticated user id", () => {
+    const { state, id } = withLabel();
+    const r = verifyLabel(state, "train1.png", id, { name: "Lathika", userId: null }, "2027-01-02T00:00:00Z", manifest);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.reason).toMatch(/Sign in/);
+  });
+
+  it("records the verifier's user id and a verification event", () => {
+    const { state, id } = withLabel();
+    const r = verifyLabel(state, "train1.png", id, signed, "2027-01-02T00:00:00Z", manifest);
+    if (!r.ok) throw new Error(r.reason);
+    const label = r.state["train1.png"]?.labels[0];
+    expect(label?.verified_user_id).toBe("user-1");
+    expect(label?.history).toEqual([{ action: "verified", by: "Lathika", user_id: "user-1", at: "2027-01-02T00:00:00Z", reason: null }]);
+  });
+
+  it("keeps the history when a verified label is edited, and invalidates the verification", () => {
+    const { state, id } = withLabel();
+    const v = verifyLabel(state, "train1.png", id, signed, "2027-01-02T00:00:00Z", manifest);
+    if (!v.ok) throw new Error(v.reason);
+    const e = updateLabel(v.state, "train1.png", id, { text: "26.0" }, "2027-01-03T00:00:00Z");
+    if (!e.ok) throw new Error("edit failed");
+    const label = e.state["train1.png"]?.labels[0];
+    expect(label?.verified).toBe(false);
+    expect(label?.verified_user_id).toBeNull();
+    expect(label?.history?.map((h) => h.action)).toEqual(["verified", "invalidated"]);
+    expect(label?.history?.[1]?.reason).toBe("Label edited");
+  });
+
+  it("moving a verified box also invalidates it", () => {
+    const { state, id } = withLabel();
+    const v = verifyLabel(state, "train1.png", id, signed, "2027-01-02T00:00:00Z", manifest);
+    if (!v.ok) throw new Error(v.reason);
+    const m = moveLabel(v.state, "train1.png", id, 3, 0, "2027-01-03T00:00:00Z");
+    if (!m.ok) throw new Error("move failed");
+    expect(m.state["train1.png"]?.labels[0]?.verified).toBe(false);
+  });
+
+  it("marks an accepted AI suggestion as reviewed once a person edits it", () => {
+    const base = open();
+    const s = { id: "s1", drawing_id: "train1.png", class: "dimension_linear" as const, text: "25.0", bbox: [100, 100, 200, 140] as [number, number, number, number], confidence: 0.9, source: "ai" as const };
+    const withS = { ...base, "train1.png": { ...base["train1.png"]!, suggestions: [s] } };
+    const a = acceptSuggestion(withS, "train1.png", "s1", "L9");
+    if (!a.ok) throw new Error("accept failed");
+    expect(a.state["train1.png"]?.labels[0]?.origin).toBe("ai_accepted");
+    const e = updateLabel(a.state, "train1.png", "L9", { nominal: 25 });
+    if (!e.ok) throw new Error("edit failed");
+    expect(e.state["train1.png"]?.labels[0]?.origin).toBe("ai_reviewed");
+    expect(e.state["train1.png"]?.labels[0]?.verified).toBe(false);
+  });
+
+  it("detects a drawing whose hash no longer matches the manifest", () => {
+    const { state } = withLabel();
+    const changed = { ...state, "train1.png": { ...state["train1.png"]!, drawing_sha256: "f".repeat(64) } };
+    expect(checkHashes(changed, manifest)).toHaveLength(1);
+    expect(exportVerified(changed, manifest).ok).toBe(false);
+  });
+
+  it("does not use a test-split drawing as the next incomplete drawing unless asked", () => {
+    const state = open();
+    expect(nextIncompleteDrawing(state, manifest, "train1.png")).toBe("val1.png");
+    expect(nextIncompleteDrawing(state, manifest, "val1.png")).toBe("train1.png");
+    expect(nextIncompleteDrawing(state, manifest, "val1.png", true)).toBe("test1.png");
+  });
+
+  it("reports missing train and val drawings, but not test drawings", () => {
+    const r = datasetReadiness(open(), manifest);
+    expect(r.missing).toEqual(["train1.png", "val1.png"].sort().filter((f) => f === "train1.png" || f === "val1.png"));
+    expect(r.missing).not.toContain("test1.png");
   });
 });

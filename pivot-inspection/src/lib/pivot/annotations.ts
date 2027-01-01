@@ -31,6 +31,26 @@ const DIMENSION_CLASSES = new Set<AnnotationClass>([
 
 export const UNITS = ["mm", "in", "°"] as const;
 
+/** One step in a label's verification history. Never deleted, so an edit cannot erase an earlier check. */
+export interface VerificationEvent {
+  action: "verified" | "unverified" | "invalidated";
+  /** Display name typed or taken from the account. */
+  by: string | null;
+  /** Authenticated Supabase user id when the event was made while signed in. */
+  user_id: string | null;
+  at: string;
+  /** Why the event happened, for "invalidated": the label was edited. */
+  reason: string | null;
+}
+
+/** Where a label came from. AI suggestions are never labels; an accepted suggestion is "ai_accepted". */
+/**
+ * manual:      typed by a person.
+ * ai_accepted: an AI suggestion accepted without any human edit. Not reviewed.
+ * ai_reviewed: an AI suggestion that a person then edited. Reviewed, but still not verified ground truth.
+ */
+export type LabelOrigin = "manual" | "ai_accepted" | "ai_reviewed";
+
 export interface Annotation {
   id: string;
   /** File name of the drawing in the dataset manifest. */
@@ -49,8 +69,20 @@ export interface Annotation {
   verified: boolean;
   verified_by: string | null;
   verified_at: string | null;
+  /** Verifier's authenticated user id, when the verification was made while signed in. */
+  verified_user_id?: string | null;
   notes: string;
+  origin?: LabelOrigin;
+  history?: VerificationEvent[];
 }
+
+const verificationEventSchema = z.object({
+  action: z.enum(["verified", "unverified", "invalidated"]),
+  by: z.string().nullable(),
+  user_id: z.string().nullable(),
+  at: z.string(),
+  reason: z.string().nullable(),
+});
 
 const annotationSchema = z.object({
   id: z.string().min(1),
@@ -66,7 +98,10 @@ const annotationSchema = z.object({
   verified: z.boolean(),
   verified_by: z.string().nullable(),
   verified_at: z.string().nullable(),
+  verified_user_id: z.string().nullable().optional(),
   notes: z.string().default(""),
+  origin: z.enum(["manual", "ai_accepted", "ai_reviewed"]).optional(),
+  history: z.array(verificationEventSchema).optional(),
 });
 
 /** Parses a label file. Throws with a readable message on a structural error. */
