@@ -102,6 +102,10 @@ function Index() {
             <Icon id="i-up" />Upload drawing
             <input type="file" id="fileInput" accept=".jpg,.jpeg,.png,.tif,.tiff,.bmp,.pdf" hidden />
           </label>
+          <label className="page-pick" id="pageSelectWrap" hidden>
+            PDF page
+            <select id="pageSelect" aria-label="PDF page to inspect" />
+          </label>
           <button className="btn" id="btnSamples">Samples</button>
           <button className="btn primary" id="btnAutoBalloon"><Icon id="i-balloon" />Auto-balloon</button>
           <span className="sep" />
