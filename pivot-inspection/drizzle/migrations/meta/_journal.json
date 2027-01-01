@@ -1,0 +1,13 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1798829962502,
+      "tag": "0000_create_inspection_layouts",
+      "breakpoints": true
+    }
+  ]
+}

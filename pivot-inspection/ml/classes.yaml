@@ -1,0 +1,22 @@
+# Canonical PIVOT 3.0 Detection Class Schema
+# Maps directly to downstream TypeScript parsing in src/lib/pivot/parse.ts
+# Do NOT merge semantically distinct classes.
+
+path: ./dataset
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: dimension_linear
+  1: dimension_diameter
+  2: dimension_radius
+  3: dimension_angular
+  4: dimension_chamfer
+  5: thread_callout
+  6: surface_finish
+  7: gdt_frame
+  8: datum_symbol
+  9: hole_modifier
+  10: view_region
+  11: detail_callout
