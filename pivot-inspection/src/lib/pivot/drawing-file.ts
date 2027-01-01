@@ -1,4 +1,6 @@
 // Opens an uploaded drawing in the browser: images, TIFF, or page 1 of a PDF.
+// A PDF with more than one page reports its page count so the workspace can say
+// that only page 1 was opened; the other pages are never silently dropped.
 import { buildInkMap, type InkMap } from "./balloons";
 
 export const MAX_UPLOAD_BYTES = 40 * 1024 * 1024;
@@ -13,6 +15,8 @@ export interface OpenedDrawing {
   width: number;
   height: number;
   ink: InkMap;
+  /** Pages in the source file. Only the first page is opened when this is above 1. */
+  pageCount: number;
 }
 
 function scaled(source: CanvasImageSource, w: number, h: number, maxSide: number): HTMLCanvasElement {
@@ -29,7 +33,7 @@ function scaled(source: CanvasImageSource, w: number, h: number, maxSide: number
   return canvas;
 }
 
-async function fromPdf(data: ArrayBuffer): Promise<HTMLCanvasElement> {
+async function fromPdf(data: ArrayBuffer): Promise<{ canvas: HTMLCanvasElement; pageCount: number }> {
   const [pdfjs, worker] = await Promise.all([import("pdfjs-dist"), import("pdfjs-dist/build/pdf.worker.min.mjs?url")]);
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   const pdf = await pdfjs.getDocument({ data }).promise;
@@ -44,7 +48,7 @@ async function fromPdf(data: ArrayBuffer): Promise<HTMLCanvasElement> {
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-  return canvas;
+  return { canvas, pageCount: pdf.numPages };
 }
 
 async function fromTiff(data: ArrayBuffer): Promise<HTMLCanvasElement> {
@@ -86,8 +90,12 @@ export async function openDrawing(file: Blob, name: string): Promise<OpenedDrawi
     const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
     const isPdf = lower.endsWith(".pdf") || String.fromCharCode(...head) === "%PDF-";
     let source: HTMLCanvasElement | HTMLImageElement;
-    if (isPdf) source = await fromPdf(await file.arrayBuffer());
-    else if (/\.tiff?$/.test(lower) || file.type === "image/tiff") source = await fromTiff(await file.arrayBuffer());
+    let pageCount = 1;
+    if (isPdf) {
+      const pdf = await fromPdf(await file.arrayBuffer());
+      source = pdf.canvas;
+      pageCount = pdf.pageCount;
+    } else if (/\.tiff?$/.test(lower) || file.type === "image/tiff") source = await fromTiff(await file.arrayBuffer());
     else source = await fromImage(file);
     const w = source.width;
     const h = source.height;
@@ -102,6 +110,7 @@ export async function openDrawing(file: Blob, name: string): Promise<OpenedDrawi
       width: full.width,
       height: full.height,
       ink: buildInkMap(full, full.width, full.height),
+      pageCount,
     };
   } catch (e) {
     throw new Error(`Cannot open '${name}': ${e instanceof Error ? e.message : "unknown error"}`);
