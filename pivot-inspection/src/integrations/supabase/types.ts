@@ -14,6 +14,40 @@ export type Database = {
   }
   public: {
     Tables: {
+      export_log: {
+        Row: {
+          created_at: string
+          drawing_name: string
+          export_format: string
+          id: string
+          layout_key: string | null
+          layout_revision: string
+          layout_status: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          drawing_name: string
+          export_format: string
+          id?: string
+          layout_key?: string | null
+          layout_revision?: string
+          layout_status?: string
+          user_id?: string
+        }
+        Update: {
+          created_at?: string
+          drawing_name?: string
+          export_format?: string
+          id?: string
+          layout_key?: string | null
+          layout_revision?: string
+          layout_status?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       inspection_layouts: {
         Row: {
           approval_timestamp: string | null
@@ -66,6 +100,7 @@ export type Database = {
       revision_history: {
         Row: {
           created_at: string
+          diff_details: NonNullable<Json>
           diff_summary: NonNullable<Json>
           drawing_name: string
           from_rev: string
@@ -76,6 +111,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           created_at?: string
+          diff_details?: NonNullable<Json>
           diff_summary?: NonNullable<Json>
           drawing_name: string
           from_rev?: string
@@ -85,6 +121,7 @@ export type Database = {
         }
         Update: {
           created_at?: string
+          diff_details?: NonNullable<Json>
           diff_summary?: NonNullable<Json>
           drawing_name?: string
           from_rev?: string

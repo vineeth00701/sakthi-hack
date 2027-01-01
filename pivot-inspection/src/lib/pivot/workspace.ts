@@ -5,8 +5,9 @@
 import { balloonAt as balloonPosition, engineRadius, paintBalloon, placeBalloons, renderBallooned, stateOf } from "./balloons";
 import { manufacturability, qualityScore } from "./checks";
 import { toDetections, type RawCallout } from "./detections";
-import { openDrawing, type OpenedDrawing } from "./drawing-file";
+import { openDrawing, pdfPageName, type OpenedDrawing } from "./drawing-file";
 import { buildExcel, buildPdf, downloadBlob } from "./exports";
+import { recordExport, type ExportFormat } from "./export-log";
 import { buildCharacteristics, parseCallout } from "./parse";
 import { compareRevisions, releaseProblem, type RevisionDiff } from "./revision";
 import { currentUser, getLayout, listLayouts, logComparison, saveLayout, type LayoutMeta } from "./store";
@@ -31,7 +32,7 @@ const FILTERS: Record<string, [string, (c: Characteristic) => boolean]> = {
 };
 const DEFAULT_FOOT = "Scroll to zoom, drag to pan. Drag a balloon to move it.";
 
-interface Source { file?: File; sample?: { name: string; url: string }; drawing?: OpenedDrawing }
+interface Source { file?: File; sample?: { name: string; url: string }; page?: number; drawing?: OpenedDrawing }
 interface State {
   img: HTMLImageElement | null; clean: string | null; radius: number; chars: Characteristic[]; sel: number | null;
   name: string; source: Source | null; result: any; filter: string; status: string; layoutId: string | null;
@@ -163,6 +164,24 @@ export function initWorkspace(deps: WorkspaceDeps): () => void {
   /* ── loading a drawing ── */
   const loadImage = (src: string) => new Promise<HTMLImageElement>((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("The drawing image could not be displayed.")); i.src = src; });
   function confirmReplace() { return !(S.dirty && S.chars.some((c) => c.verified)) || confirm("This drawing has verified characteristics that are not saved. Replace them?"); }
+  /** Shows the PDF page picker for a multi-page PDF, listing every page; hides it for images and samples. */
+  function syncPageSelector(drawing: OpenedDrawing) {
+    const select = $("pageSelect") as HTMLSelectElement;
+    if (drawing.pageCount <= 1) {
+      $("pageSelectWrap").hidden = true;
+      select.replaceChildren();
+      return;
+    }
+    select.replaceChildren(...Array.from({ length: drawing.pageCount }, (_, i) => new Option(`${i + 1} of ${drawing.pageCount}`, String(i + 1))));
+    select.value = String(drawing.page);
+    $("pageSelectWrap").hidden = false;
+  }
+  // Choosing another page re-opens the same file at that page and analyses it, like picking a new file
+  on($("pageSelect"), "change", (e) => {
+    const file = S.source?.file;
+    if (!file) return;
+    void openSource({ file, page: Number(e.target.value) });
+  });
   async function openSource(source: Source) {
     if (!confirmReplace()) return;
     $("toasts").replaceChildren();
@@ -171,7 +190,11 @@ export function initWorkspace(deps: WorkspaceDeps): () => void {
   }
   async function sourceDrawing(source: Source): Promise<OpenedDrawing> {
     if (source.drawing) return source.drawing;
-    if (source.file) return (source.drawing = await openDrawing(source.file, source.file.name));
+    if (source.file) {
+      const opened = await openDrawing(source.file, source.file.name, source.page ?? 1);
+      // Each PDF page gets its own name, so its saved layout and exports do not collide with other pages
+      return (source.drawing = { ...opened, name: pdfPageName(source.file.name, opened.page, opened.pageCount) });
+    }
     if (source.sample) {
       const res = await fetch(source.sample.url);
       if (!res.ok) throw new Error(`Sample drawing '${source.sample.name}' was not found.`);
@@ -187,8 +210,7 @@ export function initWorkspace(deps: WorkspaceDeps): () => void {
     $("busyTime").textContent = "";
     try {
       const drawing = await sourceDrawing(S.source);
-      if (drawing.pageCount > 1)
-        toast(`This PDF has ${drawing.pageCount} pages. Only page 1 is opened here; upload the other pages as separate files to inspect them.`);
+      syncPageSelector(drawing);
       const radius = engineRadius(drawing.width, drawing.height);
       const user = await currentUser();
       if (!user) {
@@ -395,11 +417,19 @@ export function initWorkspace(deps: WorkspaceDeps): () => void {
       $("revisionModal").showModal();
     } catch (err) { fail(err); }
   }
+  /** Saves a comparison to the history. Never rejects: the result is shown either way, and a failure is reported. */
+  async function saveComparison(drawingName: string, fromRev: string, toRev: string, diff: RevisionDiff) {
+    try {
+      if (!(await logComparison(drawingName, fromRev, toRev, diff))) toast("Sign in to keep this comparison in your history.");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "The comparison could not be saved.", { bad: true });
+    }
+  }
   $("btnRunDiff").onclick = async () => {
     try {
       const base = await getLayout($("diffBase").value);
       const diff = compareRevisions(base.characteristics, S.chars);
-      void logComparison(S.name, base.drawing_revision, $("drawingRev").value, { unchanged_count: diff.unchanged_count, added_count: diff.added_count, removed_count: diff.removed_count, modified_count: diff.modified_count });
+      void saveComparison(S.name, base.drawing_revision, $("drawingRev").value, diff);
       S.diff = diff; $("diffCounts").hidden = false;
       $("diffUnchangedCount").textContent = diff.unchanged_count; $("diffAddedCount").textContent = diff.added_count; $("diffModifiedCount").textContent = diff.modified_count; $("diffRemovedCount").textContent = diff.removed_count;
       const row = (cls: string, tag: string, no: unknown, a: unknown, b: unknown) => `<tr><td><span class="tag ${cls}">${tag}</span></td><td class="c">${esc(no)}</td><td class="spec">${esc(a)}</td><td class="spec">${esc(b)}</td></tr>`;
@@ -466,16 +496,25 @@ export function initWorkspace(deps: WorkspaceDeps): () => void {
     const kind = e.target.closest("[data-export]")?.dataset.export; if (!kind || !S.img) return; closeMenu();
     const base = S.name.replace(/\.[^.]+$/, ""), drawingRevision = $("drawingRev").value, layoutRevision = $("layoutRev").value;
     try {
-      if (kind === "json") { downloadBlob(new Blob([JSON.stringify({ drawing_name: S.name, drawing_revision: drawingRevision, layout_revision: layoutRevision, status: S.status, characteristics: S.chars }, null, 2)], { type: "application/json" }), `inspection_${base}.json`); return; }
+      if (kind === "json") { downloadBlob(new Blob([JSON.stringify({ drawing_name: S.name, drawing_revision: drawingRevision, layout_revision: layoutRevision, status: S.status, characteristics: S.chars }, null, 2)], { type: "application/json" }), `inspection_${base}.json`); await logExport("JSON", S.status === "Released"); return; }
       // An export is marked approved only from the released, locked copy
       let characteristics = S.chars, approver: string | null = null;
       if (locked() && S.layoutId) { const l = await getLayout(S.layoutId); if (l.status === "Released") { characteristics = l.characteristics; approver = l.approved_by; } }
       const input = { drawingName: S.name, drawingRevision, layoutRevision, characteristics, approver };
       if (kind === "excel") downloadBlob(await buildExcel(input), `AS9102_Form3_${base}.xlsx`);
       else downloadBlob(await buildPdf({ ...input, balloonedImage: { dataUrl: renderBallooned(S.img, characteristics, S.radius), width: S.img.width, height: S.img.height } }), `Inspection_Layout_${base}.pdf`);
+      await logExport(kind === "excel" ? "Excel" : "PDF", approver !== null);
       if (!locked()) toast("Exported as a draft. Release the layout to export it as approved.");
     } catch (err) { console.error(err); toast("The export could not be created.", { bad: true }); }
   });
+  /** Records an export after its file has been downloaded. A failed record is reported, but the file is kept. */
+  async function logExport(format: ExportFormat, released: boolean) {
+    try {
+      await recordExport({ drawingName: S.name, drawingRevision: $("drawingRev").value, layoutRevision: $("layoutRev").value, released, format });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "The export could not be logged.", { bad: true });
+    }
+  }
 
   /* ── wiring ── */
   const pickFile = (f: File | undefined) => { if (f) void openSource({ file: f }); };

@@ -476,8 +476,6 @@ function ReportsNote() {
     <section className="hs-section" aria-labelledby="hs-limits">
       <h2 id="hs-limits">Not recorded yet</h2>
       <ul className="hs-notes-list">
-        <li><span className="hs-tag">Needs backend support</span><div><strong>Export log</strong><p>PIVOT creates each Excel, PDF and JSON report at the moment you export and keeps no record of it. Reports above are re-created from the saved layout.</p></div></li>
-        <li><span className="hs-tag">Needs backend support</span><div><strong>Comparison details</strong><p>A revision comparison stores only its four counts. The list of which balloons changed is shown in the workspace but is not kept.</p></div></li>
         <li><span className="hs-tag">Needs backend support</span><div><strong>Drawings that were never saved</strong><p>A drawing that was opened and read, but not saved as a draft or released, leaves no history.</p></div></li>
       </ul>
     </section>

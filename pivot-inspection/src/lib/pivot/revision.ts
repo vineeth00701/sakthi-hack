@@ -206,3 +206,37 @@ export function compareRevisions(revA: Characteristic[], revB: Characteristic[])
     unchanged,
   };
 }
+
+/** One added, removed or changed item, as stored in revision_history.diff_details. */
+export interface DiffDetail {
+  kind: "added" | "removed" | "modified";
+  balloon_no: number;
+  zone: string;
+  type: string;
+  specification: string;
+  /** The earlier specification, for modified items only. */
+  prev_specification: string | null;
+  nominal: number | null;
+  lower_limit: number | null;
+  upper_limit: number | null;
+}
+
+/** Flattens a comparison into the rows stored in revision_history.diff_details. Unchanged items are not stored. */
+export function diffDetails(diff: RevisionDiff): DiffDetail[] {
+  const row = (kind: DiffDetail["kind"], c: Characteristic, prev: string | null): DiffDetail => ({
+    kind,
+    balloon_no: c.balloon_no,
+    zone: c.zone,
+    type: c.type,
+    specification: c.specification,
+    prev_specification: prev,
+    nominal: c.nominal,
+    lower_limit: c.lower_limit,
+    upper_limit: c.upper_limit,
+  });
+  return [
+    ...diff.added.map((c) => row("added", c, null)),
+    ...diff.removed.map((c) => row("removed", c, null)),
+    ...diff.modified.map((m) => row("modified", m.item, m.prev_spec)),
+  ];
+}
