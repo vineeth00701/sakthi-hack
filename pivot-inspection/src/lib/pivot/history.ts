@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { renderBallooned } from "./balloons";
 import { buildExcel, buildPdf, downloadBlob } from "./exports";
 import { diffCounts, layoutStats, type DiffCounts, type LayoutStats } from "./history-stats";
+import { recordExport } from "./export-log";
 import { getLayout } from "./store";
 import type { Characteristic } from "./types";
 
@@ -131,13 +132,16 @@ const loadImage = (src: string) =>
 
 export type ReportKind = "excel" | "pdf" | "json";
 
-/** Builds a report from the saved layout, the way the workspace Export menu does. */
+/** Builds a report from the saved layout, the way the workspace Export menu does, and records it in the export log. */
 export async function exportSavedLayout(layoutId: string, kind: ReportKind): Promise<void> {
   const l = await getLayout(layoutId);
   const base = l.drawing_name.replace(/\.[^.]+$/, "");
+  const released = l.status === "Released";
+  const logged = { drawingName: l.drawing_name, drawingRevision: l.drawing_revision, layoutRevision: l.layout_revision, released };
   if (kind === "json") {
     const body = { drawing_name: l.drawing_name, drawing_revision: l.drawing_revision, layout_revision: l.layout_revision, status: l.status, characteristics: l.characteristics };
     downloadBlob(new Blob([JSON.stringify(body, null, 2)], { type: "application/json" }), `inspection_${base}.json`);
+    await recordExport({ ...logged, format: "JSON" });
     return;
   }
   const input = {
@@ -146,14 +150,16 @@ export async function exportSavedLayout(layoutId: string, kind: ReportKind): Pro
     layoutRevision: l.layout_revision,
     characteristics: l.characteristics,
     // Only a released layout is exported as approved
-    approver: l.status === "Released" ? l.approved_by : null,
+    approver: released ? l.approved_by : null,
   };
   if (kind === "excel") {
     downloadBlob(await buildExcel(input), `AS9102_Form3_${base}.xlsx`);
+    await recordExport({ ...logged, format: "Excel" });
     return;
   }
   if (!l.summary.image_clean) throw new Error("This layout was saved without its drawing, so the PDF cannot be created.");
   const img = await loadImage(l.summary.image_clean);
   const balloonedImage = { dataUrl: renderBallooned(img, l.characteristics, l.summary.balloon_radius ?? 18), width: img.width, height: img.height };
   downloadBlob(await buildPdf({ ...input, balloonedImage }), `Inspection_Layout_${base}.pdf`);
+  await recordExport({ ...logged, format: "PDF" });
 }

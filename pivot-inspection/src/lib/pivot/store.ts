@@ -3,7 +3,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 
-import { layoutKey } from "./revision";
+import { diffDetails, layoutKey, type RevisionDiff } from "./revision";
 import type { Characteristic } from "./types";
 
 export interface LayoutMeta {
@@ -124,10 +124,27 @@ export async function saveLayout(input: SaveInput, status: "Draft" | "Released",
   return meta(data);
 }
 
-export async function logComparison(drawingName: string, fromRev: string, toRev: string, counts: Record<string, number>) {
+/**
+ * Saves a revision comparison: the counts and every added, removed and changed item.
+ * Resolves to false when nobody is signed in (nothing is saved); throws if the save fails.
+ */
+export async function logComparison(drawingName: string, fromRev: string, toRev: string, diff: RevisionDiff): Promise<boolean> {
   const user = await currentUser();
-  if (!user) return;
-  await supabase
-    .from("revision_history")
-    .insert({ user_id: user.id, drawing_name: drawingName, from_rev: fromRev, to_rev: toRev, diff_summary: counts });
+  if (!user) return false;
+  const counts = {
+    unchanged_count: diff.unchanged_count,
+    added_count: diff.added_count,
+    removed_count: diff.removed_count,
+    modified_count: diff.modified_count,
+  };
+  const { error } = await supabase.from("revision_history").insert({
+    user_id: user.id,
+    drawing_name: drawingName,
+    from_rev: fromRev,
+    to_rev: toRev,
+    diff_summary: counts,
+    diff_details: diffDetails(diff) as unknown as NonNullable<Json>,
+  });
+  if (error) throw new Error("The revision comparison could not be saved.");
+  return true;
 }

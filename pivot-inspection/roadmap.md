@@ -4,5 +4,8 @@
 - [x] URL-backed history search, status/result filters, date ranges, detailed activity views and saved-report actions.
 - [x] Workspace presentation refinements without changing drawing, balloon, AI, engineering, database or export behaviour.
 - [x] Browser checks: upload, manual balloon placement/editing, AI sample read, checks, release blocking, revision comparison, release, history, all three exports, dark mode and phone layouts.
-- [ ] Needs backend support (waiting on the user's go-ahead): export log, stored comparison details, history for drawings never saved.
+- [x] Export log: every Excel, PDF and JSON export is recorded per signed-in user (`export_log`, migration 20270102021500).
+- [x] Stored comparison details: each added, removed and modified item is kept in `revision_history.diff_details`.
+- [x] Multi-page PDFs: every page can be selected and analysed; each page keeps its own saved layout.
+- [ ] Needs backend support: history for drawings never saved.
 - [ ] Not checked: Google sign-in itself returning to the landing page (checked with a temporary test user).
