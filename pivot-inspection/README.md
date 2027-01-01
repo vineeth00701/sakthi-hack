@@ -49,6 +49,8 @@ See `.env.example`. Never commit `.env` or any key.
 | `npx tsc --noEmit` | TypeScript typecheck |
 | `npm test` | Unit tests (`src/test/`) |
 | `npm run lint` | ESLint, including Prettier formatting. The existing code has formatting errors that have not been fixed yet. |
+| `python3 -m unittest ml/tests/test_dataset_audit.py` | Python tests for the dataset audit (synthetic images) |
+| `python3 ml/dataset_audit.py --images "Test files" --out ml/dataset` | Regenerates the dataset manifest and audit report. Reads images only. |
 | `SCRATCH_DB_URL=... sh tests/db/run.sh` | Database checks: row-level security, the release gate, the export log and comparison constraints. Run against a **fresh scratch database** whose name contains `test` or `scratch`. The script refuses any other name. |
 
 ## Database
@@ -65,6 +67,8 @@ The only model in use is the Lovable-hosted vision model `openai/gpt-6-astra`, c
 **Accuracy has not been measured.** There are no verified labels for the drawings in `Test files/`, so no precision, recall, character error rate or dimension accuracy can be reported. `docs/AI_AUDIT.md` lists the findings and the data needed. `src/lib/pivot/evaluation.ts` scores predictions once verified labels exist. It refuses any label not marked verified.
 
 The Python training pipeline in `ml/` has no trained weights in this repository. Training has not been run. See `ml/ANNOTATION_GUIDE.md`.
+
+`ml/dataset/` holds the dataset audit for the 151 drawings: 148 usable for annotation, 0 exact or near duplicates, 151 drawing groups, and a drawing-level train/val/test split. It contains no labels.
 
 ## Project layout
 

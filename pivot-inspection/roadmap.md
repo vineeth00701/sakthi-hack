@@ -9,3 +9,13 @@
 - [x] Multi-page PDFs: every page can be selected and analysed; each page keeps its own saved layout.
 - [ ] Needs backend support: history for drawings never saved.
 - [ ] Not checked: Google sign-in itself returning to the landing page (checked with a temporary test user).
+
+# AI accuracy work
+- [x] AI audit of every component that runs in inference (`docs/AI_AUDIT.md`).
+- [x] Evaluation harness scoring detections, CER, WER and exact match against verified labels (`src/lib/pivot/evaluation.ts`).
+- [x] Dataset audit of the 151 drawings: usability, duplicates, drawing-level split (`ml/dataset/`).
+- [ ] Verified ground-truth labels for the usable drawings. Needed before any accuracy can be measured.
+- [ ] Model comparison, transfer learning and training runs. Need labels first.
+- [ ] AI performance dashboard. Needs measured data to show.
+- [ ] Confidence calibration. Needs labels first.
+- [ ] Browser end-to-end tests against a live Supabase project.

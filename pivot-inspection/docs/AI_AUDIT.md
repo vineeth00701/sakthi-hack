@@ -62,3 +62,25 @@ Until (1) and (2) exist, no precision, recall, CER or before/after comparison ca
 - **Confidence calibration, threshold tuning, preprocessing changes.** Each would change behaviour without evidence. The project rules prohibit lowering thresholds to raise counts.
 - **AI performance dashboard.** Its numbers would all be "unavailable" today. Building it now would show empty metrics with no value.
 - **Adaptive review routing beyond the existing 0.8 flag, self-verification layer, explainability panels.** Each depends on calibrated confidence and labelled failures, which do not exist yet.
+
+## 7. Dataset audit (generated, `ml/dataset/`)
+
+`ml/dataset_audit.py` reads the 151 images in `Test files/` and writes `ml/dataset/manifest.json` and `ml/dataset/audit_report.md`. It reads no labels and computes no accuracy. Tests: `ml/tests/test_dataset_audit.py` (11 tests, all passing).
+
+| Check | Result |
+|---|---|
+| Images audited | 151 |
+| Usable for annotation (short side ≥ 600 px, not blank) | 148 |
+| Low resolution (short side < 600 px) | 3 |
+| Exact duplicates (SHA-256) | 0 |
+| Near duplicates (dHash Hamming ≤ 5) | 0 |
+| Drawing groups | 151 |
+| Split by drawing group (seed 20270102): train / val / test | 106 / 23 / 22 images |
+| Verified labels | **0. No labels exist.** |
+| Class balance | Not computable |
+
+**Limits of these checks.** The duplicate check finds drawings that are identical or near-identical in layout. It would miss two different revisions of one drawing with small edits. Usability says whether an image can plausibly be annotated. It says nothing about how accurately the model reads it.
+
+**Leakage.** Splits are assigned by drawing group, so any near-duplicate pair would always land in one split. No such pair exists in this set.
+
+**Next step for measurement:** label the usable drawings in the train and val splits first, and tune on those only. Leave the test split untouched until the final evaluation, then run `ml/evaluate.py` and `src/lib/pivot/evaluation.ts` on it once.
