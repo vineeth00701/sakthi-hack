@@ -50,3 +50,13 @@ set PIVOT_YOLO_WEIGHTS=ml/runs/<run_name>/weights/best.pt
 uvicorn ml.inference_service:app --host 127.0.0.1 --port 8001
 ```
 All metrology parsing, tolerance checking, and automated ballooning remain in TypeScript (`src/lib/pivot/`).
+
+
+## Label record rules (enforced by `src/lib/pivot/annotations.ts`)
+
+- Each record carries the drawing file name and its SHA-256. A record whose hash does not match the manifest is rejected.
+- `bbox` is `[x1, y1, x2, y2]` in pixels of the original image. The box must lie inside the drawing.
+- `text` is the exact printed text. Dimension classes should have `nominal` and `unit`. Copy a tolerance only when the drawing states it.
+- Set `verified: true` only after a person has checked the label, with `verified_by` and `verified_at`.
+- Never change a printed value to match a nominal value. If they differ, record the printed text and add a note.
+- Classes are listed in `ANNOTATION_CLASSES`. Changing their order changes the YOLO class ids.

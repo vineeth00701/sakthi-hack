@@ -19,3 +19,13 @@
 - [ ] AI performance dashboard. Needs measured data to show.
 - [ ] Confidence calibration. Needs labels first.
 - [ ] Browser end-to-end tests against a live Supabase project.
+
+
+## Verified dataset and evaluation
+- [x] Label schema, validation and YOLO export (`src/lib/pivot/annotations.ts`)
+- [x] Split-aware scoring with locked test split and error lists (`src/lib/pivot/split-eval.ts`)
+- [x] Evaluation runner writing JSON and CSV (`scripts/evaluate-annotations.ts`)
+- [ ] Verified labels for train and val drawings (blocker)
+- [ ] Annotation editor with zoom, pan, keyboard shortcuts
+- [ ] Baseline reader predictions and measured accuracy (needs labels)
+- [ ] Model benchmark and YOLO training (needs labels)

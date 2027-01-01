@@ -84,3 +84,11 @@ Until (1) and (2) exist, no precision, recall, CER or before/after comparison ca
 **Leakage.** Splits are assigned by drawing group, so any near-duplicate pair would always land in one split. No such pair exists in this set.
 
 **Next step for measurement:** label the usable drawings in the train and val splits first, and tune on those only. Leave the test split untouched until the final evaluation, then run `ml/evaluate.py` and `src/lib/pivot/evaluation.ts` on it once.
+
+
+## 8. Annotation workflow and split-aware evaluation
+
+- Label schema, validation and YOLO export: `src/lib/pivot/annotations.ts`. Tests in `src/test/annotation-eval.test.ts`.
+- Scoring with drawing, class, text and IoU matching, locked test split, and error lists: `src/lib/pivot/split-eval.ts`. Runner: `scripts/evaluate-annotations.ts`.
+- Current result: 0 verified labels, so no accuracy is measured. Details and blockers are in `docs/MODEL_EVALUATION.md`.
+- Not yet implemented: an annotation editor with zoom, pan and keyboard shortcuts, the baseline reader comparison, alternative model benchmark, and YOLO training runs. Each needs verified labels first.

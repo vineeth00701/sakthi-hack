@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "note": "Scores use verified annotations only. Unverified and AI-generated labels are never counted as ground truth.",
+  "iou_threshold": 0.5,
+  "final_test_evaluated": false,
+  "verified_annotations": 0,
+  "splits": [
+    {
+      "split": "train",
+      "drawings": 106,
+      "scored": true,
+      "overall": {
+        "truth": 0,
+        "predictions": 0,
+        "true_positives": 0,
+        "precision": null,
+        "recall": null,
+        "f1": null
+      },
+      "per_class": [],
+      "text": {
+        "cer": null,
+        "wer": null,
+        "exactMatch": null,
+        "pairs": 0
+      },
+      "errors": []
+    },
+    {
+      "split": "val",
+      "drawings": 23,
+      "scored": true,
+      "overall": {
+        "truth": 0,
+        "predictions": 0,
+        "true_positives": 0,
+        "precision": null,
+        "recall": null,
+        "f1": null
+      },
+      "per_class": [],
+      "text": {
+        "cer": null,
+        "wer": null,
+        "exactMatch": null,
+        "pairs": 0
+      },
+      "errors": []
+    },
+    {
+      "split": "test",
+      "drawings": 22,
+      "scored": false,
+      "overall": null,
+      "per_class": [],
+      "text": null,
+      "errors": []
+    }
+  ],
+  "blockers": [
+    "The test split is locked and was not scored. It is scored only with final: true, once, for the final report.",
+    "No verified annotations exist, so no accuracy can be measured.",
+    "mAP is not computed. Predictions carry one confidence per box, so no precision-recall curve is defined yet."
+  ]
+}
