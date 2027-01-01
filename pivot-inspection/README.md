@@ -103,3 +103,5 @@ npx tsx scripts/evaluate-annotations.ts # scores verified labels; test split loc
 ```
 
 Current state: no verified labels exist, so no accuracy is reported. See `docs/MODEL_EVALUATION.md`.
+
+The annotation editor is at `/annotate`. It works on local files and does not need an account. Guide: `ml/ANNOTATION_GUIDE.md`.

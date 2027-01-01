@@ -25,7 +25,9 @@
 - [x] Label schema, validation and YOLO export (`src/lib/pivot/annotations.ts`)
 - [x] Split-aware scoring with locked test split and error lists (`src/lib/pivot/split-eval.ts`)
 - [x] Evaluation runner writing JSON and CSV (`scripts/evaluate-annotations.ts`)
-- [ ] Verified labels for train and val drawings (blocker)
-- [ ] Annotation editor with zoom, pan, keyboard shortcuts
+- [ ] Verified labels for train and val drawings (blocker, human annotation)
+- [x] Annotation editor: zoom, pan, draw/move/resize boxes, keyboard shortcuts, verification, draft save/load (`/annotate`; needs browser testing)
+- [ ] Editor: save annotations to the database (needs a schema change through Lovable)
+- [x] Detection metrics: AP50, AP50–95, PR curves, per-class AP, four separate layers
 - [ ] Baseline reader predictions and measured accuracy (needs labels)
 - [ ] Model benchmark and YOLO training (needs labels)

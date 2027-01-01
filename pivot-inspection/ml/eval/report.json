@@ -1,28 +1,58 @@
 {
-  "schema_version": 1,
+  "inputs": {
+    "manifest_sha256": "b9b3ffdbfa4921f9fa2253542eec99b04e673726cd4fcc2b45f3dcc6e7ca4a3e",
+    "labels_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "predictions_sha256": null,
+    "final": false
+  },
+  "schema_version": 2,
   "note": "Scores use verified annotations only. Unverified and AI-generated labels are never counted as ground truth.",
-  "iou_threshold": 0.5,
-  "final_test_evaluated": false,
+  "settings": {
+    "iou_threshold": 0.5,
+    "operating_confidence": 0.25,
+    "coco_thresholds": "0.50:0.05:0.95",
+    "ap_method": "all-point interpolation",
+    "test_split_scored": false
+  },
   "verified_annotations": 0,
   "splits": [
     {
       "split": "train",
       "drawings": 106,
       "scored": true,
-      "overall": {
+      "verified_truth": 0,
+      "detection": {
+        "classes": [],
+        "map50": null,
+        "map50_95": null,
+        "classesWithoutTruth": [],
+        "operatingPoint": {
+          "confidenceThreshold": 0.25,
+          "precision": null,
+          "recall": null,
+          "truePositives": 0,
+          "falsePositives": 0,
+          "falseNegatives": 0
+        },
+        "falsePositives": [],
+        "falseNegatives": []
+      },
+      "ocr": {
+        "cer": null,
+        "wer": null,
+        "exactMatch": null,
+        "pairs": 0,
+        "exact_match_rate": null,
+        "boxes_matched": 0
+      },
+      "extraction": null,
+      "end_to_end": {
         "truth": 0,
         "predictions": 0,
         "true_positives": 0,
         "precision": null,
         "recall": null,
         "f1": null
-      },
-      "per_class": [],
-      "text": {
-        "cer": null,
-        "wer": null,
-        "exactMatch": null,
-        "pairs": 0
       },
       "errors": []
     },
@@ -30,7 +60,33 @@
       "split": "val",
       "drawings": 23,
       "scored": true,
-      "overall": {
+      "verified_truth": 0,
+      "detection": {
+        "classes": [],
+        "map50": null,
+        "map50_95": null,
+        "classesWithoutTruth": [],
+        "operatingPoint": {
+          "confidenceThreshold": 0.25,
+          "precision": null,
+          "recall": null,
+          "truePositives": 0,
+          "falsePositives": 0,
+          "falseNegatives": 0
+        },
+        "falsePositives": [],
+        "falseNegatives": []
+      },
+      "ocr": {
+        "cer": null,
+        "wer": null,
+        "exactMatch": null,
+        "pairs": 0,
+        "exact_match_rate": null,
+        "boxes_matched": 0
+      },
+      "extraction": null,
+      "end_to_end": {
         "truth": 0,
         "predictions": 0,
         "true_positives": 0,
@@ -38,28 +94,22 @@
         "recall": null,
         "f1": null
       },
-      "per_class": [],
-      "text": {
-        "cer": null,
-        "wer": null,
-        "exactMatch": null,
-        "pairs": 0
-      },
       "errors": []
     },
     {
       "split": "test",
       "drawings": 22,
       "scored": false,
-      "overall": null,
-      "per_class": [],
-      "text": null,
+      "verified_truth": 0,
+      "detection": null,
+      "ocr": null,
+      "extraction": null,
+      "end_to_end": null,
       "errors": []
     }
   ],
   "blockers": [
     "The test split is locked and was not scored. It is scored only with final: true, once, for the final report.",
-    "No verified annotations exist, so no accuracy can be measured.",
-    "mAP is not computed. Predictions carry one confidence per box, so no precision-recall curve is defined yet."
+    "No verified annotations exist, so no accuracy can be measured."
   ]
 }

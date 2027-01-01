@@ -115,13 +115,18 @@ export function leadingNumber(text: string): number | null {
  * Checks label records against the manifest and engineering rules. Errors make the file unusable
  * for evaluation or training. Warnings are reviewed by a person, and are never fixed automatically.
  */
-export function validateAnnotations(annotations: Annotation[], manifest: ManifestImage[]): ValidationReport {
+export function validateAnnotations(
+  annotations: Annotation[],
+  manifest: ManifestImage[],
+): ValidationReport {
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
   const byFile = new Map(manifest.map((m) => [m.file, m]));
   const ids = new Set<string>();
-  const err = (a: Annotation, code: string, message: string) => errors.push({ annotation_id: a.id, code, message });
-  const warn = (a: Annotation, code: string, message: string) => warnings.push({ annotation_id: a.id, code, message });
+  const err = (a: Annotation, code: string, message: string) =>
+    errors.push({ annotation_id: a.id, code, message });
+  const warn = (a: Annotation, code: string, message: string) =>
+    warnings.push({ annotation_id: a.id, code, message });
 
   for (const a of annotations) {
     if (ids.has(a.id)) err(a, "duplicate_id", `Annotation id "${a.id}" is used more than once.`);
@@ -131,27 +136,48 @@ export function validateAnnotations(annotations: Annotation[], manifest: Manifes
     if (!image) {
       err(a, "unknown_drawing", `"${a.drawing_id}" is not in the dataset manifest.`);
     } else {
-      if (image.sha256 !== a.drawing_sha256) err(a, "sha_mismatch", "The drawing file does not match its recorded SHA-256.");
+      if (image.sha256 !== a.drawing_sha256)
+        err(a, "sha_mismatch", "The drawing file does not match its recorded SHA-256.");
       const [x1, y1, x2, y2] = a.bbox;
       if (!(x2 > x1 && y2 > y1)) err(a, "bad_box", "The box must have x2 > x1 and y2 > y1.");
       if (x1 < 0 || y1 < 0 || x2 > image.width || y2 > image.height)
-        err(a, "box_outside_drawing", `The box lies outside the ${image.width} × ${image.height} drawing.`);
+        err(
+          a,
+          "box_outside_drawing",
+          `The box lies outside the ${image.width} × ${image.height} drawing.`,
+        );
     }
 
     if (!a.text.trim()) err(a, "empty_text", "Exact text is required.");
     if (a.upper_tol !== null && a.lower_tol !== null && a.upper_tol < a.lower_tol)
       err(a, "tolerance_order", "The upper tolerance is below the lower tolerance.");
-    if (a.nominal !== null && a.unit === null) err(a, "missing_unit", "A nominal value needs a unit.");
-    if (a.nominal === null && a.unit !== null) err(a, "unit_without_value", "A unit is set but there is no nominal value.");
+    if (a.nominal !== null && a.unit === null)
+      err(a, "missing_unit", "A nominal value needs a unit.");
+    if (a.nominal === null && a.unit !== null)
+      err(a, "unit_without_value", "A unit is set but there is no nominal value.");
 
     if (DIMENSION_CLASSES.has(a.class) && a.verified && a.nominal === null)
       err(a, "dimension_without_value", "A verified dimension needs its nominal value.");
-    if (DIMENSION_CLASSES.has(a.class) && a.nominal !== null && a.upper_tol === null && a.lower_tol === null)
+    if (
+      DIMENSION_CLASSES.has(a.class) &&
+      a.nominal !== null &&
+      a.upper_tol === null &&
+      a.lower_tol === null
+    )
       warn(a, "no_tolerance", "No tolerance recorded. Check whether the drawing states one.");
 
     const printed = leadingNumber(a.text);
-    if (DIMENSION_CLASSES.has(a.class) && a.nominal !== null && printed !== null && Math.abs(printed - a.nominal) > 1e-9)
-      warn(a, "text_value_differs", `The text starts with ${printed}, but the nominal is ${a.nominal}.`);
+    if (
+      DIMENSION_CLASSES.has(a.class) &&
+      a.nominal !== null &&
+      printed !== null &&
+      Math.abs(printed - a.nominal) > 1e-9
+    )
+      warn(
+        a,
+        "text_value_differs",
+        `The text starts with ${printed}, but the nominal is ${a.nominal}.`,
+      );
 
     if (a.verified && (!a.verified_by?.trim() || !a.verified_at))
       err(a, "unsigned_verification", "A verified label needs verified_by and verified_at.");
@@ -183,7 +209,10 @@ export function validateAnnotations(annotations: Annotation[], manifest: Manifes
  * YOLO label lines for verified annotations only. Unverified records are never exported.
  * Each drawing maps to its lines: "class x_centre y_centre width height", normalised to 0..1.
  */
-export function toYoloLabels(annotations: Annotation[], manifest: ManifestImage[]): Map<string, string[]> {
+export function toYoloLabels(
+  annotations: Annotation[],
+  manifest: ManifestImage[],
+): Map<string, string[]> {
   const sizes = new Map(manifest.map((m) => [m.file, m]));
   const out = new Map<string, string[]>();
   for (const a of annotations) {
@@ -191,12 +220,14 @@ export function toYoloLabels(annotations: Annotation[], manifest: ManifestImage[
     const image = sizes.get(a.drawing_id);
     if (!image) continue;
     const [x1, y1, x2, y2] = a.bbox;
-    const cx = ((x1 + x2) / 2) / image.width;
-    const cy = ((y1 + y2) / 2) / image.height;
+    const cx = (x1 + x2) / 2 / image.width;
+    const cy = (y1 + y2) / 2 / image.height;
     const w = (x2 - x1) / image.width;
     const h = (y2 - y1) / image.height;
     const index = ANNOTATION_CLASSES.indexOf(a.class);
-    const line = [index, cx, cy, w, h].map((v, i) => (i === 0 ? String(v) : v.toFixed(6))).join(" ");
+    const line = [index, cx, cy, w, h]
+      .map((v, i) => (i === 0 ? String(v) : v.toFixed(6)))
+      .join(" ");
     const lines = out.get(a.drawing_id) ?? [];
     lines.push(line);
     out.set(a.drawing_id, lines);

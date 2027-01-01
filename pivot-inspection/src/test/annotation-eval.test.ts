@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { validateAnnotations, toYoloLabels, parseAnnotations, leadingNumber, type Annotation, type ManifestImage } from "@/lib/pivot/annotations";
+import {
+  validateAnnotations,
+  toYoloLabels,
+  parseAnnotations,
+  leadingNumber,
+  type Annotation,
+  type ManifestImage,
+} from "@/lib/pivot/annotations";
 import { evaluateSplits, reportToCsv, type Prediction } from "@/lib/pivot/split-eval";
 
 const SHA = "a".repeat(64);
@@ -37,8 +44,13 @@ describe("annotation validation", () => {
   });
 
   it("rejects a box outside the drawing and an inverted box", () => {
-    const r = validateAnnotations([base({ id: "x", bbox: [900, 100, 1100, 140] }), base({ id: "y", bbox: [50, 80, 40, 90] })], manifest);
-    expect(r.errors.map((e) => e.code)).toEqual(expect.arrayContaining(["box_outside_drawing", "bad_box"]));
+    const r = validateAnnotations(
+      [base({ id: "x", bbox: [900, 100, 1100, 140] }), base({ id: "y", bbox: [50, 80, 40, 90] })],
+      manifest,
+    );
+    expect(r.errors.map((e) => e.code)).toEqual(
+      expect.arrayContaining(["box_outside_drawing", "bad_box"]),
+    );
   });
 
   it("rejects a drawing whose hash does not match the manifest", () => {
@@ -52,8 +64,13 @@ describe("annotation validation", () => {
   });
 
   it("rejects a nominal value without a unit, and a unit without a value", () => {
-    const r = validateAnnotations([base({ unit: null }), base({ id: "b", nominal: null, unit: "mm", text: "" })], manifest);
-    expect(r.errors.map((e) => e.code)).toEqual(expect.arrayContaining(["missing_unit", "unit_without_value"]));
+    const r = validateAnnotations(
+      [base({ unit: null }), base({ id: "b", nominal: null, unit: "mm", text: "" })],
+      manifest,
+    );
+    expect(r.errors.map((e) => e.code)).toEqual(
+      expect.arrayContaining(["missing_unit", "unit_without_value"]),
+    );
   });
 
   it("rejects an upper tolerance below the lower tolerance", () => {
@@ -79,7 +96,10 @@ describe("annotation validation", () => {
   });
 
   it("flags duplicate ids", () => {
-    const r = validateAnnotations([base({ id: "same" }), base({ id: "same", bbox: [300, 300, 400, 340] })], manifest);
+    const r = validateAnnotations(
+      [base({ id: "same" }), base({ id: "same", bbox: [300, 300, 400, 340] })],
+      manifest,
+    );
     expect(r.errors.map((e) => e.code)).toContain("duplicate_id");
   });
 });
@@ -116,54 +136,116 @@ describe("parsing and numbers", () => {
 describe("split-aware evaluation", () => {
   const truth = [
     base({ id: "t-train", drawing_id: "train1.png", text: "25.0", bbox: [100, 100, 200, 140] }),
-    base({ id: "t-val", drawing_id: "val1.png", drawing_sha256: "b".repeat(64), text: "10.0", bbox: [100, 100, 200, 140] }),
-    base({ id: "t-test", drawing_id: "test1.png", drawing_sha256: "c".repeat(64), text: "5.0", bbox: [100, 100, 200, 140] }),
-    base({ id: "u-train", drawing_id: "train1.png", verified: false, text: "99.0", bbox: [400, 100, 500, 140] }),
+    base({
+      id: "t-val",
+      drawing_id: "val1.png",
+      drawing_sha256: "b".repeat(64),
+      text: "10.0",
+      bbox: [100, 100, 200, 140],
+    }),
+    base({
+      id: "t-test",
+      drawing_id: "test1.png",
+      drawing_sha256: "c".repeat(64),
+      text: "5.0",
+      bbox: [100, 100, 200, 140],
+    }),
+    base({
+      id: "u-train",
+      drawing_id: "train1.png",
+      verified: false,
+      text: "99.0",
+      bbox: [400, 100, 500, 140],
+    }),
   ];
-  const pred = (drawing: string, text: string, bbox: [number, number, number, number], confidence = 0.9): Prediction => ({
+  const pred = (
+    drawing: string,
+    text: string,
+    bbox: [number, number, number, number],
+    confidence = 0.9,
+    extra: Partial<Prediction> = {},
+  ): Prediction => ({
     drawing_id: drawing,
     class: "dimension_linear",
     text,
     bbox,
     confidence,
+    // Extraction values that match the fixture truth, unless a test overrides them
+    nominal: 25,
+    upper_tol: 0.1,
+    lower_tol: -0.1,
+    unit: "mm",
+    ...extra,
   });
 
   it("does not score the test split unless final is set", () => {
     const r = evaluateSplits({ annotations: truth, predictions: [], manifest });
     expect(r.splits.find((s) => s.split === "test")?.scored).toBe(false);
-    expect(r.final_test_evaluated).toBe(false);
+    expect(r.settings.test_split_scored).toBe(false);
     expect(r.blockers.join(" ")).toMatch(/locked/);
   });
 
   it("scores the test split only with final: true", () => {
-    const r = evaluateSplits({ annotations: truth, predictions: [pred("test1.png", "5.0", [100, 100, 200, 140])], manifest, final: true });
+    const r = evaluateSplits({
+      annotations: truth,
+      predictions: [pred("test1.png", "5.0", [100, 100, 200, 140])],
+      manifest,
+      final: true,
+    });
     const test = r.splits.find((s) => s.split === "test");
     expect(test?.scored).toBe(true);
-    expect(test?.overall?.true_positives).toBe(1);
+    expect(test?.end_to_end?.true_positives).toBe(1);
   });
 
   it("never counts unverified labels as ground truth", () => {
     const r = evaluateSplits({ annotations: truth, predictions: [], manifest });
-    const train = r.splits.find((s) => s.split === "train");
-    expect(train?.overall?.truth).toBe(1);
+    expect(r.splits.find((s) => s.split === "train")?.verified_truth).toBe(1);
   });
 
-  it("matches only on drawing, class, exact text and overlap, one prediction per truth item", () => {
-    const preds = [
-      pred("train1.png", "25.0", [102, 101, 199, 139], 0.9),
-      pred("train1.png", "25.0", [102, 101, 199, 139], 0.8),
-      pred("train1.png", "25.1", [100, 100, 200, 140], 0.95),
-      pred("val1.png", "10.0", [600, 100, 700, 140], 0.7),
-    ];
-    const r = evaluateSplits({ annotations: truth, predictions: preds, manifest });
+  it("detection ignores text, while end-to-end requires exact text", () => {
+    const r = evaluateSplits({
+      annotations: truth,
+      predictions: [pred("train1.png", "25.1", [100, 100, 200, 140])],
+      manifest,
+    });
     const train = r.splits.find((s) => s.split === "train");
-    expect(train?.overall?.true_positives).toBe(1);
-    expect(train?.overall?.predictions).toBe(3);
-    const fp = train?.errors.filter((e) => e.kind === "false_positive") ?? [];
-    expect(fp).toHaveLength(2);
-    const val = r.splits.find((s) => s.split === "val");
-    expect(val?.overall?.true_positives).toBe(0);
-    expect(val?.errors.map((e) => e.kind).sort()).toEqual(["false_negative", "false_positive"]);
+    expect(train?.detection?.map50).toBe(1);
+    expect(train?.end_to_end?.true_positives).toBe(0);
+    expect(train?.ocr?.boxes_matched).toBe(1);
+    expect(train?.ocr?.exact_match_rate).toBe(0);
+  });
+
+  it("extraction counts a wrong nominal value even when detection and text are right", () => {
+    const r = evaluateSplits({
+      annotations: truth,
+      predictions: [
+        pred("train1.png", "25.0", [100, 100, 200, 140], 0.9, {
+          nominal: 24,
+          upper_tol: 0.1,
+          lower_tol: -0.1,
+          unit: "mm",
+        }),
+      ],
+      manifest,
+    });
+    const train = r.splits.find((s) => s.split === "train");
+    const nominal = train?.extraction?.find((f) => f.field === "nominal");
+    expect(nominal).toEqual({ field: "nominal", compared: 1, correct: 0, accuracy: 0 });
+    expect(train?.end_to_end?.true_positives).toBe(0);
+  });
+
+  it("reports false positives and false negatives with their drawing and box", () => {
+    const r = evaluateSplits({
+      annotations: truth,
+      predictions: [
+        pred("train1.png", "25.0", [102, 101, 199, 139]),
+        pred("train1.png", "25.0", [600, 100, 700, 140], 0.5),
+      ],
+      manifest,
+    });
+    const train = r.splits.find((s) => s.split === "train");
+    expect(train?.errors.filter((e) => e.kind === "false_positive")).toHaveLength(1);
+    expect(train?.errors.filter((e) => e.kind === "false_negative")).toHaveLength(0);
   });
 
   it("reports blockers when nothing is verified, and leaves metrics empty", () => {
@@ -175,16 +257,22 @@ describe("split-aware evaluation", () => {
     expect(r.verified_annotations).toBe(0);
     expect(r.blockers.join(" ")).toMatch(/No verified annotations/);
     const train = r.splits.find((s) => s.split === "train");
-    // One prediction, no verified truth: precision is 0 of 1; recall has no denominator.
-    expect(train?.overall?.precision).toBe(0);
-    expect(train?.overall?.recall).toBeNull();
+    expect(train?.detection?.map50).toBeNull();
+    expect(train?.end_to_end?.recall).toBeNull();
   });
 
-  it("writes a CSV with one row per scored class and an ALL row", () => {
-    const r = evaluateSplits({ annotations: truth, predictions: [pred("train1.png", "25.0", [100, 100, 200, 140])], manifest });
+  it("writes CSV with detection and end-to-end rows, and no rows for the locked test split", () => {
+    const r = evaluateSplits({
+      annotations: truth,
+      predictions: [pred("train1.png", "25.0", [100, 100, 200, 140])],
+      manifest,
+    });
     const csv = reportToCsv(r);
-    expect(csv.split("\n")[0]).toBe("split,class,truth,predictions,true_positives,precision,recall,f1");
-    expect(csv).toMatch(/train,ALL,1,1,1,1\.0000,1\.0000,1\.0000/);
+    expect(csv.split("\n")[0]).toBe(
+      "split,layer,class,truth,predictions,ap50,ap50_95,precision,recall,f1",
+    );
+    expect(csv).toMatch(/^train,detection,ALL,,,1\.0000,1\.0000/m);
+    expect(csv).toMatch(/^train,end_to_end,ALL,1,1,,,1\.0000,1\.0000,1\.0000/m);
     expect(csv).not.toMatch(/^test,/m);
   });
 });

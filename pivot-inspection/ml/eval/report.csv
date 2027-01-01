@@ -1,3 +1,5 @@
-split,class,truth,predictions,true_positives,precision,recall,f1
-train,ALL,0,0,0,,,
-val,ALL,0,0,0,,,
+split,layer,class,truth,predictions,ap50,ap50_95,precision,recall,f1
+train,detection,ALL,,,,,,,
+train,end_to_end,ALL,0,0,,,,,
+val,detection,ALL,,,,,,,
+val,end_to_end,ALL,0,0,,,,,
