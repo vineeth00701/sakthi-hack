@@ -187,6 +187,8 @@ export function initWorkspace(deps: WorkspaceDeps): () => void {
     $("busyTime").textContent = "";
     try {
       const drawing = await sourceDrawing(S.source);
+      if (drawing.pageCount > 1)
+        toast(`This PDF has ${drawing.pageCount} pages. Only page 1 is opened here; upload the other pages as separate files to inspect them.`);
       const radius = engineRadius(drawing.width, drawing.height);
       const user = await currentUser();
       if (!user) {
