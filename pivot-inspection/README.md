@@ -93,3 +93,15 @@ docs/AI_AUDIT.md           AI audit and evaluation status
 - The lint run reports existing formatting errors in older files.
 - Google sign-in has been checked only with a temporary test user. It has not been re-tested after the latest changes.
 - Project history is synced with Lovable (see `AGENTS.md`). Coordinate merges with the Lovable editor.
+
+
+## Evaluation
+
+```
+npx vitest run                          # unit tests
+npx tsx scripts/evaluate-annotations.ts # scores verified labels; test split locked
+```
+
+Current state: no verified labels exist, so no accuracy is reported. See `docs/MODEL_EVALUATION.md`.
+
+The annotation editor is at `/annotate`. It works on local files and does not need an account. Guide: `ml/ANNOTATION_GUIDE.md`.

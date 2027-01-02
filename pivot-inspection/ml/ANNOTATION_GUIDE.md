@@ -50,3 +50,27 @@ set PIVOT_YOLO_WEIGHTS=ml/runs/<run_name>/weights/best.pt
 uvicorn ml.inference_service:app --host 127.0.0.1 --port 8001
 ```
 All metrology parsing, tolerance checking, and automated ballooning remain in TypeScript (`src/lib/pivot/`).
+
+
+## Label record rules (enforced by `src/lib/pivot/annotations.ts`)
+
+- Each record carries the drawing file name and its SHA-256. A record whose hash does not match the manifest is rejected.
+- `bbox` is `[x1, y1, x2, y2]` in pixels of the original image. The box must lie inside the drawing.
+- `text` is the exact printed text. Dimension classes should have `nominal` and `unit`. Copy a tolerance only when the drawing states it.
+- Set `verified: true` only after a person has checked the label, with `verified_by` and `verified_at`.
+- Never change a printed value to match a nominal value. If they differ, record the printed text and add a note.
+- Classes are listed in `ANNOTATION_CLASSES`. Changing their order changes the YOLO class ids.
+
+## Using the editor
+
+1. Open `/annotate`. Load `ml/dataset/manifest.json` first. Files stay on your computer.
+2. Open a drawing. Its file must match the manifest's name and SHA-256; otherwise it is refused.
+3. Draw a box (D), choose its class, then enter the exact text and any nominal, tolerances and unit. Editing a verified label clears its verification.
+4. Enter your name in "Verifier", then press Verify (V). Verification is refused if the label fails validation.
+5. AI suggestions (loaded separately) are shown dashed. Accept one to make an unverified label, then check and verify it, or reject it.
+6. Save a draft (Ctrl+S) to continue later. Load it again on the same manifest.
+7. Export verified labels to `ml/labels/annotations.json`. Only verified labels are exported.
+
+Checks that block verification: a box outside the drawing, a dimension without a nominal value, a nominal without a unit, an upper tolerance below the lower tolerance, or an empty verifier name.
+
+Known limits: "Next unverified" points to the next drawing but does not open it automatically; the editor does not save to the database yet; browser behaviour has been checked by unit tests of its rules, not by an end-to-end browser test.

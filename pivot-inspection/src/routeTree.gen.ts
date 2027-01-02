@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AnnotateRouteImport } from './routes/annotate'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as HistoryRouteImport } from './routes/history'
 import { Route as WorkspaceRouteImport } from './routes/workspace'
@@ -17,6 +18,11 @@ import { Route as WorkspaceRouteImport } from './routes/workspace'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AnnotateRoute = AnnotateRouteImport.update({
+  id: '/annotate',
+  path: '/annotate',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthRoute = AuthRouteImport.update({
@@ -37,12 +43,14 @@ const WorkspaceRoute = WorkspaceRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/annotate': typeof AnnotateRoute
   '/auth': typeof AuthRoute
   '/history': typeof HistoryRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/annotate': typeof AnnotateRoute
   '/auth': typeof AuthRoute
   '/history': typeof HistoryRoute
   '/workspace': typeof WorkspaceRoute
@@ -50,20 +58,22 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/annotate': typeof AnnotateRoute
   '/auth': typeof AuthRoute
   '/history': typeof HistoryRoute
   '/workspace': typeof WorkspaceRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/history' | '/workspace'
+  fullPaths: '/' | '/annotate' | '/auth' | '/history' | '/workspace'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/history' | '/workspace'
-  id: '__root__' | '/' | '/auth' | '/history' | '/workspace'
+  to: '/' | '/annotate' | '/auth' | '/history' | '/workspace'
+  id: '__root__' | '/' | '/annotate' | '/auth' | '/history' | '/workspace'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AnnotateRoute: typeof AnnotateRoute
   AuthRoute: typeof AuthRoute
   HistoryRoute: typeof HistoryRoute
   WorkspaceRoute: typeof WorkspaceRoute
@@ -76,6 +86,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/annotate': {
+      id: '/annotate'
+      path: '/annotate'
+      fullPath: '/annotate'
+      preLoaderRoute: typeof AnnotateRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth': {
@@ -104,6 +121,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AnnotateRoute: AnnotateRoute,
   AuthRoute: AuthRoute,
   HistoryRoute: HistoryRoute,
   WorkspaceRoute: WorkspaceRoute,
